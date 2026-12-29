@@ -168,6 +168,73 @@ class Identity {
   @Get("me") me(@Req() r: any) {
     return user(r);
   }
+  @Get("profile") async profile(@Req() r: any) {
+    const a = await user(r);
+    return (
+      await db.query(
+        `select a.email,a.registration,f.name facility,f.city practice_city,f.address,
+ p.preferred,p.phone,p.city,p.birthday::text,p.emergency_name,p.emergency_phone
+ from identity.accounts a left join directory.facilities f on f.owner_id=a.id
+ left join identity.profiles p on p.account=a.id where a.id=$1`,
+        [a.id],
+      )
+    ).rows[0];
+  }
+  @Post("profile") async saveProfile(@Req() r: any, @Body() b: any) {
+    const a = await user(r),
+      patient = a.kind === "patient";
+    const allowed = [
+      "preferred",
+      "phone",
+      "city",
+      ...(patient ? ["birthday", "emergency_name", "emergency_phone"] : []),
+    ];
+    if (
+      Object.keys(b).some((k) => !allowed.includes(k)) ||
+      allowed.some((k) => typeof b[k] !== "string")
+    )
+      throw new BadRequestException("Check profile fields.");
+    const read = (key: string) => (b[key]?.trim() ? field(b[key], 80) : null);
+    const phone = (key: string) => {
+      const value = read(key)?.replace(/[ ()-]/g, "") || null;
+      if (value && !/^\+?[0-9]{7,15}$/.test(value))
+        throw new BadRequestException("Use 7–15 digits for phone numbers.");
+      return value;
+    };
+    const date = read("birthday"),
+      contact = read("emergency_name"),
+      number = phone("emergency_phone");
+    if (Boolean(contact) !== Boolean(number))
+      throw new BadRequestException(
+        "Provide both emergency contact name and phone, or leave both blank.",
+      );
+    if (
+      date &&
+      (!/^\d{4}-\d\d-\d\d$/.test(date) ||
+        date < "1900-01-01" ||
+        date > new Date().toISOString().slice(0, 10) ||
+        !Number.isFinite(Date.parse(date)) ||
+        new Date(date).toISOString().slice(0, 10) !== date)
+    )
+      throw new BadRequestException("Check your date of birth.");
+    return tx(async (c) => {
+      await c.query(
+        `insert into identity.profiles(account,preferred,phone,city,birthday,emergency_name,emergency_phone)
+ values($1,$2,$3,$4,$5,$6,$7) on conflict(account) do update set preferred=excluded.preferred,phone=excluded.phone,city=excluded.city,birthday=excluded.birthday,emergency_name=excluded.emergency_name,emergency_phone=excluded.emergency_phone,updated=now()`,
+        [
+          a.id,
+          read("preferred"),
+          phone("phone"),
+          read("city"),
+          date,
+          contact,
+          number,
+        ],
+      );
+      await log(c, a.id, "profile_update", a.id);
+      return { ok: true };
+    });
+  }
   @Get("review") async review(@Req() r: any) {
     const a = await user(r);
     check(a.kind === "admin" && a.verified);

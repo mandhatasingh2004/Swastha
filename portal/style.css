@@ -920,3 +920,63 @@ dialog .row {
 [hidden] {
   display: none !important;
 }
+.profileGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr);
+  gap: 20px;
+  align-items: start;
+}
+.profileGrid .identity {
+  background: linear-gradient(145deg, #154840, #0e2525 75%);
+  overflow-wrap: anywhere;
+}
+.monogram {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #c0f8df;
+  color: #123530;
+  font-size: 25px;
+  font-weight: 700;
+  width: 76px;
+  height: 76px;
+  margin-bottom: 24px;
+}
+.identity dl {
+  margin: 28px 0;
+}
+.identity dl div {
+  border-top: 1px solid #ffffff25;
+  padding: 14px 0;
+}
+.identity dt {
+  font-size: 13px;
+  color: #aed2ca;
+}
+.identity dd {
+  margin: 6px 0 0;
+}
+#editProfile hr {
+  width: 100%;
+  border: none;
+  border-top: 1px solid var(--edge);
+  margin: 14px 0 0;
+}
+#editProfile p {
+  margin: 0 0 10px;
+}
+#editProfile h3 {
+  margin: 0;
+}
+#editProfile label {
+  min-width: 0;
+}
+@media (max-width: 900px) {
+  .profileGrid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .profileGrid .identity {
+    margin-bottom: 0;
+  }
+}

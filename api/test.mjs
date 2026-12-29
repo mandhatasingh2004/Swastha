@@ -87,6 +87,26 @@ test("Swastha PostgreSQL workflows", async (t) => {
         ids.admin,
       ]);
     });
+    await t.test(
+      "Profile belongs to the session and cannot modify verified identity",
+      async () => {
+        const values = {
+          preferred: "A",
+          phone: "+91 90000 00000",
+          city: "Delhi",
+          birthday: "2000-02-29",
+          emergency_name: "B",
+          emergency_phone: "9999999999",
+        };
+        await call("guest", "profile", undefined, 401);
+        await call("pa", "profile", values);
+        assert.equal((await call("pa", "profile")).phone, "+919000000000");
+        assert.equal((await call("pb", "profile")).phone, null);
+        await call("pa", "profile", { ...values, birthday: "2023-02-29" }, 400);
+        await call("pa", "profile", { ...values, id: ids.pb }, 400);
+        await call("pa", "profile", { ...values, kind: "admin" }, 400);
+      },
+    );
     let f, slot, v;
     await t.test(
       "Unverified providers hidden, only admin verifies",

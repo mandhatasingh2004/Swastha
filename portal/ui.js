@@ -179,12 +179,7 @@ function header(page) {
     .join("");
   $("#controls").innerHTML =
     (me
-      ? link(
-          "account",
-          (me.sandbox ? "Test · " : "") +
-            esc(me.name.split(" ")[0].slice(0, 11)),
-          "primary",
-        )
+      ? link("profile", (me.sandbox ? "Test · " : "") + "Profile", "primary")
       : link("login", "Sign in") + link("register", "Register", "primary")) +
     btn("Menu", () => $("#nav").classList.toggle("open"), "menu");
 }
@@ -402,8 +397,9 @@ async function workspace(page) {
     const { visits, requests, documents } = await api("records");
     const upload = () =>
       modal(
-        "Add medical PDF",
-        input("title", "Document name", "text", 'maxlength="100"') +
+        "Add a report or prescription",
+        "<p>Choose an existing PDF from your device. It stays private unless you link it to a shared visit.</p>" +
+          input("title", "Document name", "text", 'maxlength="100"') +
           input(
             "file",
             "PDF · up to 4 MB",
@@ -502,7 +498,7 @@ async function workspace(page) {
       heading(
         patient ? "My records" : "Patient records",
         patient
-          ? "Your medical documents, newest first. Manage sharing in Visits."
+          ? "Add an older report or prescription as a PDF. Visit notes and results appear here automatically."
           : "Only records shared for your assigned visits appear here.",
       ) +
       (patient
@@ -511,7 +507,7 @@ async function workspace(page) {
           "</strong>" +
           esc(me.name) +
           '</div><div class="row">' +
-          btn("Upload PDF", upload, "primary") +
+          btn("Add report (PDF)", upload, "primary") +
           link("visits", "Visits & sharing", "secondary") +
           "</div></div>"
         : "") +
@@ -530,32 +526,92 @@ async function workspace(page) {
         : panel(
             "No records yet",
             patient
-              ? "Upload your first PDF or book a visit."
+              ? "Add an existing report or book a visit."
               : "Records appear when a patient allows sharing.",
             patient ? link("find", "Find care", "primary") : "",
           ))
     );
   }
-  if (page === "account" || !me.verified)
+  if (page === "profile" || page === "account") {
+    const info = await api("profile");
+    const initials = me.name
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((x) => Array.from(x)[0])
+      .join("")
+      .toUpperCase();
+    const item = (label, value) =>
+      value
+        ? "<div><dt>" + esc(label) + "</dt><dd>" + esc(value) + "</dd></div>"
+        : "";
+    const edit = (name, label, type = "text", extra = "") =>
+      "<label>" +
+      esc(label) +
+      '<input type="' +
+      type +
+      '" name="' +
+      name +
+      '" value="' +
+      esc(info[name] || "") +
+      '" maxlength="80" ' +
+      extra +
+      "></label>";
+    const signout = btn("Sign out", async () => {
+      await api("logout", {});
+      me = null;
+      next = "";
+      go("home");
+    });
     return (
-      heading(
-        me.name,
-        [roles[k][0], me.patient_code].filter(Boolean).join(" · "),
+      heading("My profile", "Manage your private contact details.") +
+      '<div class="profileGrid"><aside class="card identity"><span class="monogram">' +
+      esc(initials) +
+      "</span><h3>" +
+      esc(info.preferred || me.name) +
+      "</h3>" +
+      tag(me.sandbox ? "Test account" : "Active account") +
+      "<dl>" +
+      item("Registered name", me.name) +
+      item("Sign-in email", info.email) +
+      item("Patient ID", me.patient_code) +
+      item("Specialty", me.specialty) +
+      item("Registration", info.registration) +
+      item(
+        "Practice",
+        [info.facility, info.address, info.practice_city]
+          .filter(Boolean)
+          .join(", "),
       ) +
-      panel(
-        me.verified ? "Account active" : "Provider review pending",
-        me.verified
-          ? "Your account is signed in on this device."
-          : "Your listing stays private while your registration is reviewed.",
-        btn("Refresh", () => render()) +
-          btn("Sign out", async () => {
-            await api("logout", {});
-            me = null;
-            next = "";
-            go("home");
-          }),
-      )
+      '</dl><div class="row">' +
+      (patient ? link("records", "My records", "primary") : "") +
+      signout +
+      "</div></aside>" +
+      '<form class="card" id="editProfile"><h3>Contact details</h3><p>Only you can see the details you enter here. They won’t change your registered identity or appear in visit PDFs.</p><div class="formgrid">' +
+      edit("preferred", "Preferred name") +
+      edit("phone", "Phone number", "tel") +
+      edit("city", "City") +
+      (patient
+        ? edit(
+            "birthday",
+            "Date of birth",
+            "date",
+            'min="1900-01-01" max="' +
+              new Date().toISOString().slice(0, 10) +
+              '"',
+          )
+        : "") +
+      "</div>" +
+      (patient
+        ? '<hr><h3>Emergency contact</h3><p>For your reference. This person will not be contacted automatically.</p><div class="formgrid">' +
+          edit("emergency_name", "Contact name") +
+          edit("emergency_phone", "Contact phone", "tel") +
+          "</div>"
+        : "") +
+      err +
+      '<div class="row"><button class="action">Save changes</button><button type="reset" class="secondary">Reset</button></div></form></div>'
     );
+  }
   if (page === "review" && k === "admin") {
     const list = await api("review");
     return (
@@ -891,7 +947,7 @@ async function workspace(page) {
 const publicText = {
   privacy: [
     "Privacy notice · draft",
-    "Use sample information during testing. Swastha stores uploaded PDFs, account details, visit requests, sharing choices, clinical text and activity logs. Approved practices show their address to signed-in members. Your assigned doctor needs your permission to access your note. A chosen lab or pharmacy receives your name and the relevant order. Contact the operator for deletion requests. Retention and grievance procedures are under review.",
+    "Use sample information during testing. Swastha stores optional private profile details, uploaded PDFs, account details, visit requests, sharing choices, clinical text and activity logs. Approved practices show their address to signed-in members. Your assigned doctor needs your permission to access your note. A chosen lab or pharmacy receives your name and the relevant order. Contact the operator for deletion requests. Retention and grievance procedures are under review.",
   ],
   terms: [
     "Terms · draft",
@@ -956,6 +1012,14 @@ async function render(keep = false) {
     const html = await workspace(page);
     if (v !== epoch) return;
     work.innerHTML = html;
+    const form = $("#editProfile");
+    if (form)
+      form.onsubmit = (e) =>
+        submitForm(e, async (b) => {
+          await api("profile", b);
+          await render(true);
+          notify("Profile saved");
+        });
     const filter = $("#filterRecords");
     if (filter)
       filter.oninput = () => {
