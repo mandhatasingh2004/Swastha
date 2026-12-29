@@ -1,3 +1,4 @@
+import { TOTP } from "otpauth";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 process.env.NODE_ENV = "test";
@@ -59,8 +60,28 @@ test("Swastha PostgreSQL workflows", async (t) => {
           city: "Delhi",
           address: "A",
         });
-        await call(name, "login", fields);
-        ids[name] = (await call(name, "me")).id;
+        ids[name] = (
+          await db.query("select id from identity.accounts where email=$1", [
+            fields.email,
+          ])
+        ).rows[0].id;
+        if (name === "admin") {
+          const auth = new TOTP();
+          await db.query(
+            "update identity.accounts set kind='admin',verified=true,totp=$1 where id=$2",
+            [auth.secret.base32, ids.admin],
+          );
+          await call(name, "login", fields, 401);
+          await call(name, "login", { ...fields, code: auth.generate() });
+        } else if (kind === "patient") {
+          await call(name, "login", fields, 401);
+          await call("admin", "verify", {
+            id: ids[name],
+            decision: "approve",
+            checked: true,
+          });
+          await call(name, "login", fields);
+        }
       }
       await db.query("update identity.accounts set kind='admin' where id=$1", [
         ids.admin,
@@ -70,15 +91,22 @@ test("Swastha PostgreSQL workflows", async (t) => {
     await t.test(
       "Unverified providers hidden, only admin verifies",
       async () => {
-        assert.deepEqual((await call("guest", "directory")).facilities, []);
+        await call("guest", "directory", undefined, 401);
+        assert.deepEqual((await call("pa", "directory")).facilities, []);
         await call("pa", "verify", { id: ids.ha, role: "admin" }, 403);
-        for (const row of await call("admin", "review"))
-          await call("admin", "verify", { id: row.id });
+        for (const row of await call("admin", "review")) {
+          await call("admin", "verify", {
+            id: row.id,
+            decision: "approve",
+            checked: true,
+          });
+          await call(row.name, "login", {
+            email: row.email,
+            password: "long-enough-password",
+          });
+        }
         f = Object.fromEntries(
-          (await call("guest", "directory")).facilities.map((x) => [
-            x.name,
-            x.id,
-          ]),
+          (await call("pa", "directory")).facilities.map((x) => [x.name, x.id]),
         );
       },
     );
@@ -204,6 +232,37 @@ test("Swastha PostgreSQL workflows", async (t) => {
         assert.deepEqual(await call("doc", "orders"), []);
       },
     );
+    await t.test("Patient PDFs and consent checks", async () => {
+      const a = await call(owner, "me"),
+        b = await call(other, "me");
+      assert.notEqual(a.patient_code, b.patient_code);
+      assert.match(a.patient_code, /^SW-[0-9A-F]{12}$/);
+      const pdf = (who, path) =>
+        fetch(root + "records/" + path, { headers: { cookie: cookies[who] } });
+      const response = await pdf(owner, "visit/" + v);
+      assert.equal(response.status, 200);
+      const bytes = Buffer.from(await response.arrayBuffer());
+      assert.equal(bytes.subarray(0, 5).toString(), "%PDF-");
+      const u = await call(owner, "records/upload", {
+        title: "Test file",
+        visit: v,
+        data: bytes.toString("base64"),
+      });
+      for (const role of [other, "ha", "doc", "lab", "admin"])
+        assert.equal((await pdf(role, "file/" + u.id)).status, 403);
+      await call(owner, "visit", { id: v, action: "share" });
+      assert.equal((await pdf("doc", "file/" + u.id)).status, 200);
+      assert.equal((await pdf("doc", "receipt/" + v)).status, 403);
+      assert.equal((await pdf(owner, "receipt/" + v)).status, 200);
+      await call(owner, "visit", { id: v, action: "revoke" });
+      assert.equal((await pdf("doc", "file/" + u.id)).status, 403);
+      await call(
+        owner,
+        "records/upload",
+        { title: "Fake PDF", data: "abc" },
+        400,
+      );
+    });
     await t.test("Logout revokes session", async () => {
       await call(owner, "logout", {});
       await call(owner, "me", undefined, 401);

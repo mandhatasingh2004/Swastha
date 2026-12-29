@@ -16,17 +16,23 @@ class Directory {
     await db.query("SELECT 1 FROM scheduling.visits LIMIT 0");
     return { ready: true };
   }
-  @Get("directory") async directory() {
+  @Get("directory") async directory(@Req() r: any) {
+    const a = await user(r);
+    check(["patient", "doctor", "hospital", "clinic"].includes(a.kind));
+    const ownerOnly = ["hospital", "clinic"].includes(a.kind);
+
     const facilities = (
       await db.query(
-        `select f.id,f.name,f.city,f.address,f.beds,f.updated,o.kind,o.specialty from directory.facilities f join identity.accounts o on f.owner_id=o.id where o.verified order by f.name limit 500`,
+        `select f.id,f.name,f.city,f.address,f.beds,f.updated,o.kind,o.specialty from directory.facilities f join identity.accounts o on f.owner_id=o.id where o.verified and o.sandbox=$1 and ($2::uuid is null or f.owner_id=$2) order by f.name limit 500`,
+        [a.sandbox, ownerOnly ? a.id : null],
       )
     ).rows;
     const slots = (
       await db.query(
         "select s.id,s.starts,s.fee,s.facility,d.name,d.specialty " +
           available +
-          " order by s.starts limit 1000",
+          " and o.sandbox=$1 and ($2::uuid is null or f.owner_id=$2) order by s.starts limit 1000",
+        [a.sandbox, ownerOnly ? a.id : null],
       )
     ).rows;
     return { facilities, slots };
@@ -52,7 +58,7 @@ class Directory {
           check(
             (
               await c.query(
-                `insert into directory.memberships(facility,doctor) select f.id,$1 from directory.facilities f join identity.accounts o on o.id=f.owner_id where f.id=$2 and o.verified and o.kind in ('hospital','clinic')`,
+                `insert into directory.memberships(facility,doctor) select f.id,$1 from directory.facilities f join identity.accounts o on o.id=f.owner_id where f.id=$2 and o.sandbox=(select sandbox from identity.accounts where id=$1) and o.verified and o.kind in ('hospital','clinic')`,
                 [a.id, id],
               )
             ).rowCount,

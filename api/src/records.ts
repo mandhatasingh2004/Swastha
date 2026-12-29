@@ -1,0 +1,221 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Post,
+  Module,
+  Req,
+  Param,
+  Res,
+  StreamableFile,
+  BadRequestException,
+} from "@nestjs/common";
+import PDFDocument from "pdfkit";
+import { PDFDocument as UploadedPDF } from "pdf-lib";
+import { user } from "./identity.js";
+import { db, tx, log, field, check, uuid } from "./db.js";
+const accessible = `select v.id, v.starts,v.status,v.consent,p.patient_code,p.name patient,d.name doctor,f.name facility,s.fee,n.note,b.recorded
+ from scheduling.visits v join scheduling.slots s on s.id=v.slot join identity.accounts p on p.id=v.patient join identity.accounts d on d.id=s.doctor join directory.facilities f on f.id=s.facility
+ left join clinical.notes n on n.visit=v.id left join scheduling.receipts b on b.visit=v.id
+ where v.patient=$1 or (s.doctor=$1 and v.consent and v.status in ('confirmed','completed'))`;
+const files = `select u.id,u.visit,u.title,u.created,p.patient_code,p.name patient from clinical.files u join identity.accounts p on p.id=u.patient where u.patient=$1 or u.visit in(select id from allowed)`;
+const orders = `select q.id,q.visit,q.kind,q.state,q.created,q.details,q.result,q.scheduled,f.name destination,v.patient_code,v.patient,v.doctor from clinical.requests q join allowed v on v.id=q.visit left join directory.facilities f on f.id=q.provider`;
+async function viewer(r: any) {
+  const a = await user(r);
+  check(["patient", "doctor"].includes(a.kind));
+  return a;
+}
+function pdf(title: string, row: any, body: string, sandbox: boolean) {
+  const doc = new PDFDocument({
+    size: "A4",
+    margin: 48,
+    info: { Title: title },
+  });
+  doc
+    .fontSize(22)
+    .fillColor("#123630")
+    .text("Swastha")
+    .fontSize(10)
+    .text(
+      sandbox
+        ? "TEST WORKSPACE  /  SAMPLE DOCUMENT"
+        : "PATIENT COPY  /  CONFIDENTIAL",
+    )
+    .moveDown(2);
+  doc.fontSize(19).text(title).moveDown();
+  doc
+    .fontSize(12)
+    .text(row.patient + "     |     " + row.patient_code)
+    .moveDown()
+    .fillColor("#203034")
+    .text(body, { lineGap: 5 });
+  doc
+    .moveDown(2)
+    .fontSize(9)
+    .text("Generated " + new Date().toISOString() + "  /  Reference " + row.id);
+  doc.text(
+    "Unsigned copy. Not a valid prescription or certified laboratory report.",
+  );
+  doc.end();
+  return doc;
+}
+@Controller()
+class Records {
+  @Get("records") async list(@Req() r: any) {
+    const a = await viewer(r);
+    return tx(async (c) => {
+      const visits = (
+        await c.query(
+          "with allowed as (" +
+            accessible +
+            ") select id,starts,status,consent,patient_code,patient,doctor,facility,recorded,note is not null has_note from allowed order by starts desc",
+          [a.id],
+        )
+      ).rows;
+      const requests = (
+        await c.query(
+          "with allowed as (" +
+            accessible +
+            "), items as (" +
+            orders +
+            ") select id,visit,kind,state,created,patient_code,patient,doctor,destination from items order by created desc",
+          [a.id],
+        )
+      ).rows;
+      const documents = (
+        await c.query(
+          "with allowed as (" +
+            accessible +
+            ") " +
+            files +
+            " order by u.created desc",
+          [a.id],
+        )
+      ).rows;
+      await log(c, a.id, "record_index", a.id);
+      return { visits, requests, documents };
+    });
+  }
+  @Post("records/upload") async upload(@Req() r: any, @Body() b: any) {
+    const a = await user(r);
+    check(a.kind === "patient");
+    const bytes = Buffer.from(field(b.data, 5600000), "base64");
+    try {
+      if (bytes.length > 4194304 || bytes.subarray(0, 5).toString() !== "%PDF-")
+        throw Error();
+      const doc = await UploadedPDF.load(bytes, { throwOnInvalidObject: true });
+      if (doc.isEncrypted || doc.getPageCount() < 1 || doc.getPageCount() > 100)
+        throw Error();
+    } catch {
+      throw new BadRequestException(
+        "Select a readable, unencrypted PDF, 1–100 pages, up to 4 MB.",
+      );
+    }
+    return tx(async (c) => {
+      const visit = b.visit ? uuid(b.visit) : null;
+      if (visit)
+        check(
+          (
+            await c.query(
+              "select 1 from scheduling.visits where patient=$1 and id=$2 and status in ('confirmed','completed')",
+              [a.id, visit],
+            )
+          ).rowCount,
+        );
+      await c.query("select id from identity.accounts where id=$1 for update", [
+        a.id,
+      ]);
+      if (
+        Number(
+          (
+            await c.query(
+              "select count(*) n from clinical.files where patient=$1",
+              [a.id],
+            )
+          ).rows[0].n,
+        ) >= 40
+      )
+        throw new BadRequestException("File limit reached.");
+      const id = (
+        await c.query(
+          "insert into clinical.files(patient,visit,title,content) values($1,$2,$3,$4) returning id",
+          [a.id, visit, field(b.title), bytes],
+        )
+      ).rows[0].id;
+      await log(c, a.id, "upload", id);
+      return { id };
+    });
+  }
+  @Get("records/:kind/:id") async download(
+    @Req() r: any,
+    @Res({ passthrough: true }) res: any,
+    @Param("kind") kind: string,
+    @Param("id") key: string,
+  ) {
+    const a = await viewer(r),
+      id = uuid(key);
+    check(["file", "visit", "order", "receipt"].includes(kind));
+    const row = await tx(async (c) => {
+      const query =
+        kind === "file"
+          ? "select x.*,f.content from (" +
+            files +
+            ") x join clinical.files f on f.id=x.id where x.id=$2"
+          : kind === "order"
+            ? "select * from (" + orders + ") x where x.id=$2"
+            : "select * from allowed where id=$2";
+      const x = (
+        await c.query("with allowed as (" + accessible + ") " + query, [
+          a.id,
+          id,
+        ])
+      ).rows[0];
+      check(x && (kind !== "receipt" || (a.kind === "patient" && x.recorded)));
+      await log(c, a.id, "download_" + kind, id);
+      return x;
+    });
+    res.set(
+      "Content-Disposition",
+      'attachment; filename="Swastha-' + kind + "-" + id + '.pdf"',
+    );
+    res.set("X-Content-Type-Options", "nosniff");
+    res.set("Content-Security-Policy", "sandbox; default-src 'none'");
+    res.type("application/pdf");
+    if (kind === "file") return new StreamableFile(row.content);
+    const when = (t: any) =>
+      new Date(t).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) +
+      " IST";
+    const content =
+      kind === "order"
+        ? [
+            row.kind === "lab" ? "Lab request and result" : "Medicine request",
+            "Doctor: " + row.doctor,
+            "Created: " + when(row.created),
+            "Status: " + row.state,
+            row.destination,
+            row.scheduled && when(row.scheduled),
+            row.details,
+            row.result,
+          ]
+        : [
+            kind === "receipt" ? "Offline payment receipt" : "Visit record",
+            row.facility,
+            "Doctor: " + row.doctor,
+            when(row.starts),
+            row.status,
+            kind === "receipt"
+              ? "Received INR " + row.fee + " on " + when(row.recorded)
+              : row.note,
+          ];
+    return new StreamableFile(
+      pdf(
+        content.shift(),
+        row,
+        content.filter(Boolean).join("\n\n"),
+        a.sandbox,
+      ),
+    );
+  }
+}
+@Module({ controllers: [Records] })
+export class RecordsModule {}

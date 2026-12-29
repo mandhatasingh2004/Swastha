@@ -21,7 +21,7 @@ class Care {
     return tx(async (c) => {
       const rows = (
         await c.query(
-          `select q.*,p.name patient,d.name doctor,f.name destination from clinical.requests q ` +
+          `select q.*,p.patient_code,p.name patient,d.name doctor,f.name destination from clinical.requests q ` +
             links +
             `join identity.accounts p on p.id=v.patient join identity.accounts d on d.id=s.doctor left join directory.facilities f on f.id=q.provider where v.patient=$1 or (s.doctor=$1 and v.consent) or f.owner_id=$1 order by q.created desc`,
           [a.id],
@@ -70,7 +70,7 @@ class Care {
           check(
             (
               await c.query(
-                "update clinical.requests q set state='requested',provider=f.id from directory.facilities f join identity.accounts o on f.owner_id=o.id where q.id=$1 and f.id=$2 and o.kind=q.kind and o.verified",
+                "update clinical.requests q set state='requested',provider=f.id from directory.facilities f join identity.accounts o on f.owner_id=o.id where q.id=$1 and f.id=$2 and o.kind=q.kind and o.verified and o.sandbox=(select sandbox from identity.accounts where id=(select patient from scheduling.visits where id=q.visit))",
                 [id, uuid(b.provider)],
               )
             ).rowCount,

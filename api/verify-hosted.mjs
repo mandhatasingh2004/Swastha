@@ -49,10 +49,12 @@ try {
           password: "sample-test-credentials",
         }),
       });
-      assert.equal(res.status, 201);
-      if (i) assert.match(res.headers.get("set-cookie"), /Secure/);
+      assert.equal(res.status, i ? 401 : 201);
+      if (i) assert.equal(res.headers.get("set-cookie"), null);
       console.log(
-        i ? "Restart and login OK" : "Fresh database and registration OK",
+        i
+          ? "Restart and pending login blocked"
+          : "Fresh database and registration OK",
       );
     } finally {
       if (server.exitCode === null) {

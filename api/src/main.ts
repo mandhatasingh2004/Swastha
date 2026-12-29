@@ -1,3 +1,4 @@
+import { RecordsModule } from "./records.js";
 import { CareModule } from "./care.js";
 import "reflect-metadata";
 import { Module } from "@nestjs/common";
@@ -11,11 +12,14 @@ import { VisitsModule } from "./visits.js";
 @Module({
   imports: [
     ServeStaticModule.forRoot({ rootPath: resolve("../client/build/web") }),
-    ThrottlerModule.forRoot([{ ttl: 60000, limit: 20 }]),
+    ThrottlerModule.forRoot([
+      { ttl: 60000, limit: process.env.NODE_ENV === "test" ? 120 : 20 },
+    ]),
     IdentityModule,
     DirectoryModule,
     VisitsModule,
     CareModule,
+    RecordsModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
@@ -31,7 +35,7 @@ export async function build() {
       res.sendFile(resolve("../client/build/web/index.html")),
     );
   app.setGlobalPrefix("api");
-  app.useBodyParser("json", { limit: "32kb" });
+  app.useBodyParser("json", { limit: "6mb" });
   app.use("/api", (req: any, res: any, next: any) => {
     res.set("Cache-Control", "no-store");
     if (

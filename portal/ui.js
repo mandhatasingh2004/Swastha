@@ -33,7 +33,7 @@ const paths = [
   ],
   ["Lab tests", "Send a doctor’s request to a lab", "orders", 1],
   ["Medicines", "Choose a pharmacy for a medicine request", "orders", 3],
-  ["My health file", "Visit notes and sharing permissions", "visits", 6],
+  ["My records", "Visit notes, PDFs and sharing permissions", "records", 6],
 ];
 $("#paths").innerHTML = paths
   .map(
@@ -157,7 +157,11 @@ const clinic = () => ["hospital", "clinic", "doctor"].includes(me?.kind);
 const canOrder = () =>
   ["patient", "doctor", "lab", "pharmacy"].includes(me?.kind);
 function header(page) {
-  let items = [["find", "Find care"]];
+  let items = [];
+  $(".sos").hidden = !me || me.kind !== "patient";
+  if (me?.kind === "patient")
+    items.push(["records", "My records"], ["find", "Find care"]);
+  if (me?.kind === "doctor") items.push(["records", "Patient records"]);
   if (!me) items.push(["services", "Services"], ["join", "For providers"]);
   else if (me.verified) {
     if (me.kind === "patient" || clinic()) items.push(["visits", "Visits"]);
@@ -175,15 +179,20 @@ function header(page) {
     .join("");
   $("#controls").innerHTML =
     (me
-      ? link("account", esc(me.name.split(" ")[0].slice(0, 11)), "primary")
+      ? link(
+          "account",
+          (me.sandbox ? "Test · " : "") +
+            esc(me.name.split(" ")[0].slice(0, 11)),
+          "primary",
+        )
       : link("login", "Sign in") + link("register", "Register", "primary")) +
     btn("Menu", () => $("#nav").classList.toggle("open"), "menu");
 }
-function auth(reg, kind) {
+function auth(reg, kind, admin = false) {
   const pick = reg && !roles[kind],
     provider = kind === "provider";
   if (kind === "admin") return go("login");
-  work.innerHTML = `<div class="auth"><aside>${heading(reg ? (pick ? "Join Swastha." : roles[kind][0] + " registration") : "Welcome back.", reg ? (pick ? "Choose the account that fits your work or care." : "Use fictional details only. " + (kind === "patient" ? "You control who can read your notes." : "We review provider details before publishing your listing.")) : "Sign in with your registered email. Your account opens the right workspace automatically.")}<img src="care.webp" alt=""></aside><div class="card">${
+  work.innerHTML = `<div class="auth"><aside>${heading(reg ? (pick ? "Join Swastha." : roles[kind][0] + " registration") : admin ? "Administrator sign in" : "Welcome back.", reg ? (pick ? "Choose the account that fits your work or care." : "Access starts after an independent identity check. " + (kind === "patient" ? "You control who can read your notes." : "We review provider details before publishing your listing.")) : "Sign in with your registered email. Your account opens the right workspace automatically.")}<img src="care.webp" alt=""></aside><div class="card">${
     pick
       ? `<h3>Choose your role</h3><div class="grid">${Object.entries(roles)
           .filter(([k]) => k !== "admin" && (!provider || k !== "patient"))
@@ -197,11 +206,11 @@ function auth(reg, kind) {
 <form id="auth"><h3>${reg ? "Your details" : "Sign in"}</h3>
 ${reg ? link("register", "← Change role", "textbtn") + input("name", ["patient", "doctor"].includes(kind) ? "Full name" : "Facility name", "text", 'maxlength="100" autocomplete="name"') : ""}
 ${reg && kind !== "patient" ? input("registration", "Registration or licence number") + (kind === "doctor" ? input("specialty", "Specialty") : "") + input("city", "City") + input("address", "Public practice address") : ""}
-${input("email", "Email", "email", 'autocomplete="username" maxlength="254"')}${pass(reg)}
+${input("email", "Email", "email", 'autocomplete="username" maxlength="254"')}${pass(reg)}${admin ? input("code", "Authenticator code", "text", 'inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code"') : ""}
 ${reg ? "<small>Use at least 12 characters.</small>" + input("repeat", "Confirm password", "password", 'autocomplete="new-password"') + '<label><input type="checkbox" required> I agree to the <a target="_blank" class="textbtn" href="#terms">terms</a> and have read the <a target="_blank" class="textbtn" href="#privacy">privacy notice</a>.</label>' : ""}
 ${err}<button class="action">${reg ? "Create account" : "Sign in"} ↗</button></form>`
   }
-<br>${reg ? link("login", "Already registered? Sign in", "textbtn") : link("register", "New here? Create account", "textbtn")}</div></div>`;
+<br>${admin ? "" : reg ? link("login", "Already registered? Sign in", "textbtn") : link("register", "New here? Create account", "textbtn")}</div></div>`;
   if (!pick)
     $("#auth").onsubmit = (e) =>
       submitForm(e, async (b) => {
@@ -209,8 +218,18 @@ ${err}<button class="action">${reg ? "Create account" : "Sign in"} ↗</button><
           if (b.password !== b.repeat) throw Error("Passwords do not match.");
           delete b.repeat;
           await api("register", { ...b, kind });
+          work.innerHTML =
+            heading(
+              "Registration received",
+              "Your account stays locked until a reviewer independently verifies your identity and email. Providers also need a licence check.",
+            ) + link("login", "Return to sign in", "primary");
+          return;
         }
-        await api("login", { email: b.email, password: b.password });
+        await api("login", {
+          email: b.email,
+          password: b.password,
+          code: b.code,
+        });
         me = await api("me");
         if (!me)
           throw Error(
@@ -230,7 +249,7 @@ ${err}<button class="action">${reg ? "Create account" : "Sign in"} ↗</button><
                   admin: "review",
                   lab: "orders",
                   pharmacy: "orders",
-                  patient: "find",
+                  patient: "records",
                 }[me.kind],
         );
       });
@@ -240,8 +259,10 @@ async function search(kind, version) {
   if (version !== epoch) return;
   work.innerHTML =
     heading(
-      "Find care",
-      "Choose a verified provider. Times are shown in your device time zone.",
+      me.kind === "doctor" ? "Join a practice" : "Find care",
+      me.kind === "doctor"
+        ? "Apply to a hospital or clinic."
+        : "Choose a verified provider. Times are shown in your device time zone.",
     ) +
     `<div class="formgrid">${input("search", "Doctor, facility or specialty", "search", 'placeholder="Search by name or specialty"')}${input("city", "City", "search", 'placeholder="All cities"')}</div><div class="tabs" id="filters"></div><div id="results"></div>`;
   const filter = () => {
@@ -255,6 +276,10 @@ async function search(kind, version) {
       lab: "Labs",
       pharmacy: "Pharmacies",
     })
+      .filter(
+        ([k]) =>
+          me.kind === "patient" || ["", "hospital", "clinic"].includes(k),
+      )
       .map(([k, t]) =>
         btn(
           t,
@@ -268,6 +293,10 @@ async function search(kind, version) {
       .join("");
     $("#results").innerHTML =
       dir.facilities
+        .filter(
+          (f) =>
+            me.kind === "patient" || ["hospital", "clinic"].includes(f.kind),
+        )
         .map((f) => {
           if ((kind && f.kind !== kind) || !f.city.toLowerCase().includes(city))
             return "";
@@ -324,7 +353,7 @@ async function search(kind, version) {
             me.verified &&
             ["hospital", "clinic"].includes(f.kind)
           )
-            a += btn("Apply to join", () =>
+            a = btn("Apply to join", () =>
               confirmAction("Join this team?", f.name, () =>
                 change("manage", { id: f.id, action: "apply" }, "practice"),
               ),
@@ -369,9 +398,150 @@ async function workspace(page) {
   const k = me.kind,
     doctor = k === "doctor",
     patient = k === "patient";
+  if (page === "records" && (doctor || patient)) {
+    const { visits, requests, documents } = await api("records");
+    const upload = () =>
+      modal(
+        "Add medical PDF",
+        input("title", "Document name", "text", 'maxlength="100"') +
+          input(
+            "file",
+            "PDF · up to 4 MB",
+            "file",
+            'accept="application/pdf"',
+          ) +
+          '<label>Sharing<select name="visit"><option value="">Private · only me</option>' +
+          visits
+            .filter((v) => ["confirmed", "completed"].includes(v.status))
+            .map(
+              (v) =>
+                '<option value="' +
+                esc(v.id) +
+                '">' +
+                esc(
+                  v.doctor +
+                    " · " +
+                    date(v.starts) +
+                    (v.consent ? " · shared" : " · sharing off"),
+                ) +
+                "</option>",
+            )
+            .join("") +
+          "</select></label><p>Linking a file gives that doctor access while sharing is enabled for the visit. Manage permission in Visits.</p>",
+        async (b) => {
+          if (b.file.size > 4194304) throw Error("Choose a PDF up to 4 MB.");
+          const data = await new Promise((resolve, reject) => {
+            const r = new FileReader();
+            r.onload = () => resolve(r.result.split(",")[1]);
+            r.onerror = () => reject(Error("Cannot read this file."));
+            r.readAsDataURL(b.file);
+          });
+          await change("records/upload", {
+            data,
+            title: b.title,
+            visit: b.visit,
+          });
+        },
+        "Save PDF",
+      );
+    const rows = [];
+    function add(x, type, title, details, status, time) {
+      const owner = x.patient + " · " + x.patient_code;
+      rows.push({
+        time: new Date(time),
+        html:
+          '<div data-record="' +
+          esc([owner, title, details, status].join(" ")) +
+          '">' +
+          panel(
+            title,
+            (doctor ? owner + "\n" : "") + date(time) + " · " + details,
+            '<a class="secondary" href="/api/records/' +
+              type +
+              "/" +
+              esc(x.id) +
+              '" download>Download PDF ↓</a>',
+            status,
+          ) +
+          "</div>",
+      });
+    }
+    for (const v of visits) {
+      add(
+        v,
+        "visit",
+        v.has_note ? "Consultation notes" : "Visit summary",
+        v.doctor + " · " + v.facility,
+        v.status,
+        v.starts,
+      );
+      if (patient && v.recorded)
+        add(v, "receipt", "Payment receipt", v.facility, "Paid", v.recorded);
+    }
+    for (const q of requests)
+      add(
+        q,
+        "order",
+        q.kind === "lab" ? "Lab request & results" : "Medicine request",
+        [q.doctor, q.destination].filter(Boolean).join(" · "),
+        q.state,
+        q.created,
+      );
+    for (const f of documents) {
+      const v = visits.find((v) => v.id === f.visit);
+      add(
+        f,
+        "file",
+        f.title,
+        v ? v.doctor + " · " + date(v.starts) : "Uploaded PDF",
+        v?.consent ? "Shared with visit doctor" : "Private",
+        f.created,
+      );
+    }
+    return (
+      heading(
+        patient ? "My records" : "Patient records",
+        patient
+          ? "Your medical documents, newest first. Manage sharing in Visits."
+          : "Only records shared for your assigned visits appear here.",
+      ) +
+      (patient
+        ? '<div class="recordID"><div>Patient ID<strong>' +
+          esc(me.patient_code) +
+          "</strong>" +
+          esc(me.name) +
+          '</div><div class="row">' +
+          btn("Upload PDF", upload, "primary") +
+          link("visits", "Visits & sharing", "secondary") +
+          "</div></div>"
+        : "") +
+      (rows.length
+        ? '<label>Search documents<input type="search" id="filterRecords" placeholder="' +
+          (patient
+            ? "Document, doctor or facility"
+            : "Patient ID, name or document") +
+          '"></label><p id="recordCount" aria-live="polite">' +
+          rows.length +
+          " documents</p>" +
+          rows
+            .sort((a, b) => b.time - a.time)
+            .map((x) => x.html)
+            .join("")
+        : panel(
+            "No records yet",
+            patient
+              ? "Upload your first PDF or book a visit."
+              : "Records appear when a patient allows sharing.",
+            patient ? link("find", "Find care", "primary") : "",
+          ))
+    );
+  }
   if (page === "account" || !me.verified)
     return (
-      heading(me.name, roles[k][0]) +
+      heading(
+        me.name,
+        [roles[k][0], me.patient_code].filter(Boolean).join(" · "),
+      ) +
       panel(
         me.verified ? "Account active" : "Provider review pending",
         me.verified
@@ -390,23 +560,36 @@ async function workspace(page) {
     const list = await api("review");
     return (
       heading(
-        "Provider review",
+        "Registration review",
         "Check registration and identity independently before approving.",
       ) +
       (list
         .map((a) =>
           panel(
             a.name,
-            [a.registration, a.specialty, a.address, a.city]
+            [
+              a.email,
+              a.patient_code,
+              a.registration,
+              a.specialty,
+              a.address,
+              a.city,
+            ]
               .filter(Boolean)
               .join(" · "),
             btn("Review", () =>
-              confirmAction(
-                "Publish this provider?",
-                a.name +
-                  " · Confirm you have verified their identity, registration and address.",
-                () => change("verify", { id: a.id }),
-                "Approve",
+              modal(
+                "Review registration",
+                "<p>" +
+                  esc(a.name + " · " + a.email) +
+                  '</p><label>Decision<select name="decision" required><option value="">Choose decision</option><option value="approve">Approve</option><option value="reject">Reject and disable</option></select></label><label><input type="checkbox" required name="checked"> I checked identity, email ownership and applicable licence and address independently. My decision reflects these checks.</label>',
+                (b) =>
+                  change("verify", {
+                    id: a.id,
+                    decision: b.decision,
+                    checked: b.checked === "on",
+                  }),
+                "Save decision",
               ),
             ),
             roles[a.kind][0],
@@ -471,7 +654,7 @@ async function workspace(page) {
                   () =>
                     modal(
                       "New request",
-                      '<p>Evaluation only. This is not a signed prescription.</p><label>Instructions<textarea name="details" required maxlength="1800"></textarea></label>',
+                      '<p>This is not a signed prescription.</p><label>Instructions<textarea name="details" required maxlength="1800"></textarea></label>',
                       (b) =>
                         change(
                           "order",
@@ -492,7 +675,9 @@ async function workspace(page) {
               );
           }
           return panel(
-            patient ? v.doctor : v.patient,
+            patient
+              ? v.doctor
+              : [v.patient, v.patient_code].filter(Boolean).join(" · "),
             date(v.starts) +
               " · " +
               v.facility +
@@ -596,7 +781,9 @@ async function workspace(page) {
           "No applications yet",
           "Verified doctors can apply from Find care.",
         )) +
-      (doctor ? link("find", "Apply to a practice ↗", "secondary") : "") +
+      (doctor
+        ? link("affiliations", "Apply to a practice ↗", "secondary")
+        : "") +
       "<h3>Open slots</h3>" +
       (d.slots
         .filter((s) => s.facility === me.facility)
@@ -610,7 +797,7 @@ async function workspace(page) {
     return (
       heading(
         patient ? "Tests & medicines" : "Orders",
-        "Evaluation only. Text requests are not valid prescriptions or diagnostic reports.",
+        "Text requests are not valid prescriptions or diagnostic reports.",
       ) +
       (list
         .map((q) => {
@@ -674,7 +861,7 @@ async function workspace(page) {
           return panel(
             q.kind === "lab" ? "Lab test" : "Medicine request",
             [
-              q.patient + " · " + q.doctor,
+              [q.patient, q.patient_code, q.doctor].filter(Boolean).join(" · "),
               q.details,
               q.destination,
               q.scheduled ? date(q.scheduled) : "",
@@ -704,11 +891,11 @@ async function workspace(page) {
 const publicText = {
   privacy: [
     "Privacy notice · draft",
-    "Use fictional data only. Swastha stores account details, visit requests, sharing choices, clinical text and activity logs. Approved practices show their address publicly. Your assigned doctor needs your permission to access your note. A chosen lab or pharmacy receives your name and the relevant order. Contact the operator for deletion requests. Retention and grievance procedures are under review.",
+    "Use sample information during testing. Swastha stores uploaded PDFs, account details, visit requests, sharing choices, clinical text and activity logs. Approved practices show their address to signed-in members. Your assigned doctor needs your permission to access your note. A chosen lab or pharmacy receives your name and the relevant order. Contact the operator for deletion requests. Retention and grievance procedures are under review.",
   ],
   terms: [
     "Terms · draft",
-    "This evaluation service is for fictional information only. Do not use it for treatment or dispensing. Providers approve requests and collect payment separately. No ambulance is dispatched.",
+    "Use sample information during testing. Do not use it for treatment or dispensing. Providers approve requests and collect payment separately. No ambulance is dispatched.",
   ],
   emergency: [
     "Emergency assistance",
@@ -721,6 +908,16 @@ async function render(keep = false) {
   actions = [];
   let [page, kind] = location.hash.slice(1).split("/");
   page = page || "home";
+  if (me && ["home", "join", "services"].includes(page))
+    return go(
+      {
+        patient: "records",
+        doctor: "visits",
+        hospital: "practice",
+        clinic: "practice",
+        admin: "review",
+      }[me.kind] || "orders",
+    );
   header(page);
   const home = ["home", "join", "services"].includes(page);
   $("#home").hidden = !home;
@@ -732,7 +929,7 @@ async function render(keep = false) {
   }
   work.innerHTML = "<p>Loading…</p>";
   try {
-    if (publicText[page]) {
+    if (Object.hasOwn(publicText, page) && (me || page !== "emergency")) {
       work.innerHTML =
         heading(...publicText[page]) +
         (page === "emergency"
@@ -740,17 +937,37 @@ async function render(keep = false) {
           : "");
       return;
     }
-    if (page === "find") return await search(kind, v);
-    if (["login", "register"].includes(page)) {
+
+    if (["login", "register", "admin"].includes(page)) {
       if (me) return go("account");
-      return auth(page === "register", kind);
+      return auth(page === "register", kind, page === "admin");
     }
     if (!me) {
-      next = page;
+      next = ["find", "orders", "visits", "records", "emergency"].includes(page)
+        ? page
+        : "";
       return go("login");
     }
+    if (
+      (page === "find" && me.kind === "patient") ||
+      (page === "affiliations" && me.kind === "doctor")
+    )
+      return await search(kind, v);
     const html = await workspace(page);
-    if (v === epoch) work.innerHTML = html;
+    if (v !== epoch) return;
+    work.innerHTML = html;
+    const filter = $("#filterRecords");
+    if (filter)
+      filter.oninput = () => {
+        let shown = 0;
+        for (const row of work.querySelectorAll("[data-record]")) {
+          row.hidden = !row.dataset.record
+            .toLowerCase()
+            .includes(filter.value.trim().toLowerCase());
+          if (!row.hidden) shown++;
+        }
+        $("#recordCount").textContent = shown + " matching documents";
+      };
   } catch (e) {
     if (v === epoch)
       work.innerHTML = panel(

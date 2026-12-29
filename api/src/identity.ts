@@ -9,6 +9,7 @@ import {
   Module,
   Get,
 } from "@nestjs/common";
+import { TOTP } from "otpauth";
 import { scrypt, randomBytes, timingSafeEqual, createHash } from "node:crypto";
 import { db, field, tx, check, log, uuid } from "./db.js";
 function derive(p: string, s: string) {
@@ -36,7 +37,7 @@ const options = {
 export async function user(req: any) {
   const a = (
     await db.query(
-      "select a.id,a.name,a.kind,a.verified,a.specialty,(select id from directory.facilities where owner_id=a.id) facility from identity.accounts a join identity.sessions s on s.account=a.id where digest=$1 and expires>now()",
+      "select a.id,a.name,a.kind,a.verified,a.specialty,a.patient_code,a.sandbox,(select id from directory.facilities where owner_id=a.id) facility from identity.accounts a join identity.sessions s on s.account=a.id where digest=$1 and expires>now() and not a.disabled and a.verified and (not a.sandbox or a.created>now()-interval '7 days')",
       [digest(token(req))],
     )
   ).rows[0];
@@ -52,6 +53,7 @@ class Identity {
       !["doctor", "hospital", "clinic", "lab", "pharmacy", "patient"].includes(
         kind,
       ) ||
+      email.endsWith("@demo.swastha.invalid") ||
       !/^\S+@\S+\.\S+$/.test(email) ||
       typeof b.password !== "string" ||
       b.password.length < 12 ||
@@ -73,7 +75,7 @@ class Identity {
             kind,
             kind === "patient" ? null : field(b.registration),
             kind === "doctor" ? field(b.specialty) : null,
-            kind === "patient",
+            false,
           ],
         )
       ).rows[0].id;
@@ -101,7 +103,7 @@ class Identity {
   ) {
     const a = (
       await db.query(
-        "select id,password_hash from identity.accounts where email=$1",
+        "select id,password_hash,verified,disabled,kind,sandbox,created,totp from identity.accounts where email=$1",
         [field(b.email, 254).toLowerCase()],
       )
     ).rows[0];
@@ -114,6 +116,35 @@ class Identity {
     );
     if (!a || !timingSafeEqual(key, Buffer.from(hash, "hex")))
       throw new UnauthorizedException("Incorrect email or password.");
+    if (a.disabled)
+      throw new UnauthorizedException(
+        "This registration was declined. Contact the platform reviewer.",
+      );
+    if (!a.verified)
+      throw new UnauthorizedException(
+        "Account pending identity review. Contact the platform reviewer to verify your registration.",
+      );
+    if (a.sandbox && Date.now() - a.created.getTime() > 7 * 86400000)
+      throw new UnauthorizedException("Test access has expired.");
+    if (a.kind === "admin" && !a.sandbox) {
+      if (!a.totp || typeof b.code !== "string" || !/^\d{6}$/.test(b.code))
+        throw new UnauthorizedException(
+          "Use administrator sign in with an authenticator code.",
+        );
+      const timestamp = Date.now(),
+        step = Math.floor(timestamp / 30000);
+      const tfa = new TOTP({ secret: a.totp });
+      if (
+        tfa.validate({ token: b.code, window: 0, timestamp }) !== 0 ||
+        !(
+          await db.query(
+            "update identity.accounts set last_step=$1 where id=$2 and (last_step is null or last_step<$1)",
+            [step, a.id],
+          )
+        ).rowCount
+      )
+        throw new UnauthorizedException("Invalid or previously used code.");
+    }
     const t = randomBytes(32).toString("hex");
     await db.query(
       "insert into identity.sessions values($1,$2,now()+interval '8 hours')",
@@ -142,23 +173,25 @@ class Identity {
     check(a.kind === "admin" && a.verified);
     return (
       await db.query(
-        "select a.id,a.name,a.kind,a.registration,a.specialty,f.address,f.city from identity.accounts a join directory.facilities f on f.owner_id=a.id where not verified",
+        "select a.id,a.name,a.kind,a.email,a.patient_code,a.registration,a.specialty,f.address,f.city from identity.accounts a left join directory.facilities f on f.owner_id=a.id where not verified and not disabled and a.sandbox=$1 and a.kind<>'admin' order by a.created",
+        [a.sandbox],
       )
     ).rows;
   }
   @Post("verify") async verify(@Req() r: any, @Body() b: any) {
     const a = await user(r);
     check(a.kind === "admin" && a.verified);
+    check(["approve", "reject"].includes(b.decision) && b.checked === true);
     return tx(async (c) => {
       check(
         (
           await c.query(
-            "update identity.accounts set verified=true where id=$1 and not verified and kind in ('hospital','clinic','doctor','lab','pharmacy') returning id",
-            [uuid(b.id)],
+            "update identity.accounts set verified=$3,disabled=not $3,approved_at=case when $3 then now() end where id=$1 and sandbox=$2 and not verified and not disabled and kind<>'admin' returning id",
+            [uuid(b.id), a.sandbox, b.decision === "approve"],
           )
         ).rowCount,
       );
-      await log(c, a.id, "verify", b.id);
+      await log(c, a.id, b.decision, b.id);
       return { ok: true };
     });
   }
