@@ -980,3 +980,79 @@ dialog .row {
     margin-bottom: 0;
   }
 }
+.directoryGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+  align-items: start;
+  gap: 20px;
+  margin: 26px 0;
+}
+.card.directoryCard {
+  padding: 0;
+  overflow: hidden;
+  margin: 0;
+}
+.cover {
+  display: block;
+  width: 100%;
+  height: clamp(185px, 23vw, 300px);
+  object-fit: cover;
+}
+.listingBody {
+  padding: clamp(18px, 3vw, 32px);
+}
+.staff {
+  display: flex;
+  gap: 15px;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.portrait {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  width: 64px;
+  height: 64px;
+  background: #184b42;
+  color: #caffe6;
+  object-fit: cover;
+  flex-shrink: 0;
+  font-size: 24px;
+}
+.teamList,
+.slots {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--edge);
+}
+.teamList {
+  display: grid;
+  gap: 14px;
+}
+.teamList .portrait {
+  width: 46px;
+  height: 46px;
+  font-size: 17px;
+}
+.slots button {
+  white-space: normal;
+  text-align: left;
+  line-height: 1.5;
+  height: auto;
+}
+#listingForm label {
+  min-width: 0;
+}
+#listingForm .staff .portrait {
+  width: 92px;
+  height: 92px;
+}
+#locationTools small {
+  margin: 0;
+}
+@media (min-width: 901px) and (max-width: 1170px) {
+  nav {
+    gap: 1.2vw;
+    font-size: 13px;
+  }
+}

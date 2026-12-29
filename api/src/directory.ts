@@ -1,3 +1,5 @@
+import sharp from "sharp";
+import { Res, Param, StreamableFile, NotFoundException } from "@nestjs/common";
 import {
   Body,
   Controller,
@@ -12,6 +14,105 @@ import { user } from "./identity.js";
 export const available = `from scheduling.slots s join directory.facilities f on f.id=s.facility join identity.accounts o on o.id=f.owner_id join identity.accounts d on d.id=s.doctor join directory.memberships m on m.facility=s.facility and m.doctor=s.doctor where o.verified and d.verified and m.active and s.starts>now() and not exists(select 1 from scheduling.visits v where v.slot=s.id and v.status not in ('cancelled','declined'))`;
 @Controller()
 class Directory {
+  @Get("listing") async listing(@Req() r: any) {
+    const a = await user(r);
+    check(a.facility);
+    return (
+      await db.query(
+        "select id,name,city,address,about,hours,contact,departments,lat,lng,photo is not null as pictured from directory.facilities where owner_id=$1",
+        [a.id],
+      )
+    ).rows[0];
+  }
+  @Get("photos/:id") async picture(
+    @Req() r: any,
+    @Param("id") id: string,
+    @Res({ passthrough: true }) res: any,
+  ) {
+    const a = await user(r);
+    const row = (
+      await db.query(
+        "select f.photo from directory.facilities f join identity.accounts o on o.id=f.owner_id where f.id=$1 and o.sandbox=$2 and o.verified and not o.disabled and (o.id=$3 or $4 in ('patient','doctor') or exists(select 1 from directory.memberships m join directory.facilities org on org.id=m.facility where m.doctor=o.id and org.owner_id=$3 and m.active))",
+        [uuid(id), a.sandbox, a.id, a.kind],
+      )
+    ).rows[0];
+    if (!row?.photo) throw new NotFoundException();
+    res.type("image/webp");
+    res.set("X-Content-Type-Options", "nosniff");
+    return new StreamableFile(row.photo);
+  }
+  @Post("listing") async edit(@Req() r: any, @Body() b: any) {
+    const a = await user(r);
+    check(a.facility && !("id" in b || "owner_id" in b));
+    const optional = (v: any, max: number) =>
+      v == null || v === "" ? null : field(v, max);
+    const contact = optional(b.contact, 24)?.replace(/[ ()-]/g, "") || null;
+    if (contact && !/^\+?[0-9]{7,15}$/.test(contact))
+      throw new BadRequestException("Check the public phone number.");
+    const coords = [b.lat, b.lng].map((v) =>
+      v == null || v === "" ? null : Number(field(v, 24)),
+    );
+    if (
+      (coords[0] == null) !== (coords[1] == null) ||
+      coords.some(
+        (v, i) =>
+          v != null && (!Number.isFinite(v) || Math.abs(v) > (i ? 180 : 90)),
+      )
+    )
+      throw new BadRequestException("Check both map coordinates.");
+    let photo: Buffer | null = null;
+    if (b.photo) {
+      try {
+        const raw = Buffer.from(field(b.photo, 5600000), "base64");
+        if (raw.length > 4194304) throw Error();
+        const image = sharp(raw, {
+          limitInputPixels: 24000000,
+          failOn: "warning",
+        });
+        const meta = await image.metadata();
+        if (
+          !["jpeg", "webp", "png"].includes(meta.format) ||
+          (meta.pages || 1) > 1
+        )
+          throw Error();
+        photo = await image
+          .rotate()
+          .resize({
+            width: 1200,
+            height: 900,
+            fit: "inside",
+            withoutEnlargement: true,
+          })
+          .webp({ quality: 83 })
+          .toBuffer();
+      } catch {
+        throw new BadRequestException(
+          "Choose a still JPG, PNG or WebP up to 4 MB and 24 megapixels.",
+        );
+      }
+    }
+    return tx(async (c) => {
+      const result = await c.query(
+        `update directory.facilities set city=$2,address=$3,contact=$4,about=$5,hours=$6,departments=$7,lat=$8,lng=$9,photo=case when $10 then null else coalesce($11,photo) end where owner_id=$1`,
+        [
+          a.id,
+          field(b.city),
+          field(b.address, 250),
+          contact,
+          optional(b.about, 600),
+          optional(b.hours, 180),
+          optional(b.departments, 300),
+          ...coords,
+          b.remove === true,
+          photo,
+        ],
+      );
+      check(result.rowCount);
+      await log(c, a.id, "listing_updated", a.facility);
+      return { ok: true };
+    });
+  }
+
   @Get("ready") async ready() {
     await db.query("SELECT 1 FROM scheduling.visits LIMIT 0");
     return { ready: true };
@@ -23,7 +124,8 @@ class Directory {
 
     const facilities = (
       await db.query(
-        `select f.id,f.name,f.city,f.address,f.beds,f.updated,o.kind,o.specialty from directory.facilities f join identity.accounts o on f.owner_id=o.id where o.verified and o.sandbox=$1 and ($2::uuid is null or f.owner_id=$2) order by f.name limit 500`,
+        `select f.id,f.name,f.city,f.address,f.beds,f.updated,f.photo is not null pictured,f.hours,f.about,f.departments,f.contact,f.lat,f.lng,
+ (select coalesce(json_agg(json_build_object('name',d.name,'specialty',d.specialty,'department',m.department,'photo',case when df.photo is not null then df.id end) order by d.name),'[]') from directory.memberships m join identity.accounts d on d.id=m.doctor join directory.facilities df on df.owner_id=d.id where m.facility=f.id and m.active and d.verified and not d.disabled and d.sandbox=o.sandbox and d.id<>o.id) as doctors,o.kind,o.specialty from directory.facilities f join identity.accounts o on f.owner_id=o.id where o.verified and not o.disabled and o.sandbox=$1 and ($2::uuid is null or f.owner_id=$2) order by f.name limit 500`,
         [a.sandbox, ownerOnly ? a.id : null],
       )
     ).rows;
@@ -42,7 +144,7 @@ class Directory {
     check(a.verified && ["clinic", "doctor", "hospital"].includes(a.kind));
     return (
       await db.query(
-        `select f.id,f.name,d.id doctor,d.name clinician,d.specialty,m.active from directory.memberships m join directory.facilities f on m.facility=f.id join identity.accounts d on d.id=m.doctor join identity.accounts o on o.id=f.owner_id where (d.id=$1 or f.owner_id=$1) and d.verified and o.verified`,
+        `select f.id,f.name,d.id doctor,d.name clinician,d.specialty,m.department,m.active from directory.memberships m join directory.facilities f on m.facility=f.id join identity.accounts d on d.id=m.doctor join identity.accounts o on o.id=f.owner_id where (d.id=$1 or f.owner_id=$1) and d.verified and o.verified`,
         [a.id],
       )
     ).rows;
@@ -60,6 +162,28 @@ class Directory {
               await c.query(
                 `insert into directory.memberships(facility,doctor) select f.id,$1 from directory.facilities f join identity.accounts o on o.id=f.owner_id where f.id=$2 and o.sandbox=(select sandbox from identity.accounts where id=$1) and o.verified and o.kind in ('hospital','clinic')`,
                 [a.id, id],
+              )
+            ).rowCount,
+          );
+          break;
+        case "department":
+          check(["hospital", "clinic"].includes(a.kind));
+          check(
+            (
+              await c.query(
+                "update directory.memberships m set department=$4 from directory.facilities f where f.id=m.facility and f.id=$1 and f.owner_id=$2 and m.doctor=$3 and m.active",
+                [id, a.id, uuid(b.doctor), field(b.department, 90)],
+              )
+            ).rowCount,
+          );
+          break;
+        case "decline":
+          check(["hospital", "clinic"].includes(a.kind));
+          check(
+            (
+              await c.query(
+                "delete from directory.memberships m using directory.facilities f where f.id=m.facility and f.id=$1 and f.owner_id=$2 and m.doctor=$3 and not m.active",
+                [id, a.id, uuid(b.doctor)],
               )
             ).rowCount,
           );

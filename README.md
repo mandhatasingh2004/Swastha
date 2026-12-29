@@ -63,3 +63,8 @@ Open /#profile after login. Contact preferences are separate from registered ide
 
 ## First owner activation
 Open /#owner-setup in a signed-out browser. A private deployment invitation is required. Deployment owners may provision one row in identity.owner_setup with the SHA-256 hex digest of a fresh 32-byte random base64url invitation, intended lowercase email and short expiry. Never store the invitation in source, logs, URLs or command history. The migration creates an empty table by default. The web flow will not promote an existing account or run if any non-test admin exists. Complete setup privately and wait for the next authenticator code before signing in. Revoke an unused invitation by clearing the setup row.
+
+## Provider directory and role navigation
+The signed-in Home menu groups tools by role. A verified provider can edit their own Listing under Profile. Uploaded photos are decoded, rotated, resized and stored as WebP without the original metadata. Only use practice images or headshots you have permission to share. Photos and contact details are separate from private profiles and records. Changes to directory fields are provider-supplied and appear immediately without a second review.
+
+Teams appear on hospital and clinic cards even when no appointment is open. Doctors use Home → Join a practice. A practice owner acts on pending memberships and assigns departments from Practice. Map pins are optional. Nearby sorting runs in the browser for the loaded results. Directions open an external map using the provider coordinates or address. The original Flutter client does not contain these web changes. For manual databases, apply 006.sql and 007.sql after 005.sql.

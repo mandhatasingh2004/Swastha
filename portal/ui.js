@@ -157,7 +157,8 @@ const clinic = () => ["hospital", "clinic", "doctor"].includes(me?.kind);
 const canOrder = () =>
   ["patient", "doctor", "lab", "pharmacy"].includes(me?.kind);
 function header(page) {
-  let items = [];
+  let items = me ? [["dashboard", "Home"]] : [];
+  if (me?.facility) items.push(["listing", "Listing"]);
   $(".sos").hidden = !me || me.kind !== "patient";
   if (me?.kind === "patient")
     items.push(["records", "My records"], ["find", "Find care"]);
@@ -336,7 +337,252 @@ ${err}<button class="action">${reg ? "Create account" : "Sign in"} ↗</button><
         );
       });
 }
+function directions(f) {
+  const dest =
+    f.lat != null && f.lng != null
+      ? f.lat + "," + f.lng
+      : [f.address, f.city].join(", ");
+  return (
+    '<a class="secondary" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps/dir/?api=1&amp;destination=' +
+    encodeURIComponent(dest) +
+    '">Directions ↗</a>'
+  );
+}
+function portrait(id, name) {
+  return id
+    ? '<img loading="lazy" class="portrait" src="/api/photos/' +
+        esc(id) +
+        '" alt="' +
+        esc(name) +
+        '">'
+    : '<span class="portrait">' + esc(name.slice(0, 1)) + "</span>";
+}
+function listingCard(f, actions, distance) {
+  const people = f.doctors
+    .map(
+      (d) =>
+        '<div class="staff">' +
+        portrait(d.photo, d.name) +
+        "<div><b>" +
+        esc(d.name) +
+        "</b><small>" +
+        esc([d.specialty, d.department].filter(Boolean).join(" · ")) +
+        "</small></div></div>",
+    )
+    .join("");
+  return (
+    '<article class="card directoryCard">' +
+    (f.pictured && f.kind !== "doctor"
+      ? '<img class="cover" loading="lazy" src="/api/photos/' +
+        esc(f.id) +
+        '" alt="' +
+        esc(f.name) +
+        '">'
+      : "") +
+    '<div class="listingBody"><div class="staff">' +
+    (f.kind === "doctor" ? portrait(f.pictured && f.id, f.name) : "") +
+    "<div>" +
+    tag(
+      [
+        roles[f.kind][0],
+        f.specialty,
+        Number.isFinite(distance) ? distance.toFixed(1) + " km away" : "",
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    ) +
+    "<h3>" +
+    esc(f.name) +
+    "</h3></div></div>" +
+    "<p>" +
+    esc(
+      [f.address + ", " + f.city, f.hours, f.contact, f.departments, f.about]
+        .filter(Boolean)
+        .join("\n"),
+    ) +
+    "</p>" +
+    '<div class="row">' +
+    directions(f) +
+    (f.contact
+      ? '<a class="secondary" href="tel:' +
+        esc(f.contact) +
+        '">Call practice</a>'
+      : "") +
+    (f.beds != null ? tag(f.beds + " beds · " + date(f.updated)) : "") +
+    "</div>" +
+    (people ? '<div class="teamList">' + people + "</div>" : "") +
+    '<div class="row slots">' +
+    (actions || "<small>No open slots right now</small>") +
+    "</div></div></article>"
+  );
+}
+async function listingEditor() {
+  const f = await api("listing");
+  const entry = (key, label, size = 100, required = false) =>
+    "<label>" +
+    label +
+    '<input name="' +
+    key +
+    '" maxlength="' +
+    size +
+    '" value="' +
+    esc(f[key]) +
+    '" ' +
+    (required ? "required" : "") +
+    "></label>";
+  return (
+    heading(
+      "Practice listing",
+      "These details appear in Find care. Your private profile stays separate.",
+    ) +
+    '<form id="listingForm" class="card"><div class="staff">' +
+    portrait(f.pictured && f.id, f.name) +
+    "<div><h3>" +
+    esc(f.name) +
+    "</h3>" +
+    tag(roles[me.kind][0]) +
+    "</div></div>" +
+    "<label>" +
+    (me.kind === "doctor" ? "Doctor portrait" : "Facility photo") +
+    ' · JPG, PNG or WebP up to 4 MB<input type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>' +
+    (f.pictured
+      ? '<label><input type="checkbox" name="remove"> Remove current photo</label>'
+      : "") +
+    '<div class="formgrid">' +
+    entry("address", "Street address & landmark", 250, true) +
+    entry("city", "City", 100, true) +
+    entry("contact", "Public phone", 24) +
+    entry("hours", "Opening hours", 180) +
+    entry("departments", "Departments or services", 300) +
+    entry("about", "About this practice", 600) +
+    "</div>" +
+    "<h3>Map pin</h3><p>Optional. For nearby search, set the pin while at your practice. Without a pin, directions use your address. Clear both coordinates if you move.</p>" +
+    '<div class="formgrid">' +
+    entry("lat", "Latitude", 24) +
+    entry("lng", "Longitude", 24) +
+    '</div><div class="row">' +
+    btn("Use current location", () =>
+      locate(({ latitude, longitude }) => {
+        const form = $("#listingForm");
+        if (form) {
+          form.elements.lat.value = latitude.toFixed(6);
+          form.elements.lng.value = longitude.toFixed(6);
+        }
+      }),
+    ) +
+    '<a class="secondary" id="previewMap" target="_blank" rel="noopener noreferrer">Check directions ↗</a></div>' +
+    err +
+    '<div class="row"><button class="action">Save listing</button>' +
+    link("profile", "Private profile", "secondary") +
+    "</div></form>"
+  );
+}
+function locate(fn) {
+  if (!navigator.geolocation)
+    return notify("Location unavailable. Enter the address or city manually.");
+  navigator.geolocation.getCurrentPosition(
+    (p) => fn(p.coords),
+    () => notify("Could not access location. Enter the city manually."),
+    { timeout: 12000, enableHighAccuracy: true },
+  );
+}
+function bindListing(form) {
+  const update = () => {
+    const f = Object.fromEntries(new FormData(form));
+    if (!f.lat || !f.lng) f.lat = f.lng = null;
+    const a = document.createElement("div");
+    a.innerHTML = directions(f);
+    $("#previewMap").href = a.firstChild.href;
+  };
+  update();
+  form.oninput = update;
+  $("#previewMap").onclick = update;
+  form.onsubmit = (e) =>
+    submitForm(e, async (b) => {
+      const file = b.photo;
+      delete b.photo;
+      b.remove = b.remove === "on";
+      if (file?.size) {
+        if (b.remove) throw Error("Choose either replacement or removal.");
+        if (file.size > 4194304) throw Error("Choose a photo up to 4 MB.");
+        b.photo = await new Promise((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => resolve(r.result.split(",")[1]);
+          r.onerror = () => reject(Error("Could not read photo."));
+          r.readAsDataURL(file);
+        });
+      }
+      await change("listing", b);
+    });
+}
+function dashboard() {
+  const links = [];
+  const add = (path, title, detail) =>
+    links.push(link(path, title + " ↗<small>" + detail + "</small>", "role"));
+  if (me.kind === "patient") {
+    add(
+      "find",
+      "Find care",
+      "Nearby providers, directions, beds and appointments",
+    );
+    add("records", "My records", "Reports, visit notes and receipts");
+    add("emergency", "Emergency", "India · Call 112");
+  }
+  if (me.kind === "patient" || clinic())
+    add(
+      "visits",
+      "Visits",
+      me.kind === "patient"
+        ? "Appointments and sharing"
+        : "Appointments and visit workflow",
+    );
+  if (canOrder())
+    add(
+      "orders",
+      me.kind === "patient" ? "Tests & medicines" : "Orders",
+      "Requests and status updates",
+    );
+  if (clinic())
+    add(
+      "practice",
+      "Practice",
+      "Team, slots and collections" +
+        (me.kind === "hospital" ? " · Update beds" : ""),
+    );
+  if (me.kind === "doctor") {
+    add("records", "Patient records", "Search shared visits by patient ID");
+    add("affiliations", "Join a practice", "Apply to hospitals and clinics");
+  }
+  if (me.facility)
+    add("listing", "Practice listing", "Photo, address, services and map pin");
+  if (me.kind === "admin")
+    add(
+      "review",
+      "Registration review",
+      "Check identities and decide applications",
+    );
+  add("profile", "My profile", "Private details and sign out");
+  return (
+    heading(me.name, "Choose a service.") +
+    '<div class="grid">' +
+    links.join("") +
+    "</div>"
+  );
+}
+
 async function search(kind, version) {
+  let position;
+  function distance(f) {
+    if (!position || f.lat == null || f.lng == null) return Infinity;
+    const rad = Math.PI / 180;
+    const h =
+      Math.sin(((position.latitude - f.lat) * rad) / 2) ** 2 +
+      Math.cos(position.latitude * rad) *
+        Math.cos(f.lat * rad) *
+        Math.sin(((position.longitude - f.lng) * rad) / 2) ** 2;
+    return 12742 * Math.asin(Math.sqrt(Math.min(1, h)));
+  }
+
   dir = await api("directory");
   if (version !== epoch) return;
   work.innerHTML =
@@ -346,8 +592,29 @@ async function search(kind, version) {
         ? "Apply to a hospital or clinic."
         : "Choose a verified provider. Times are shown in your device time zone.",
     ) +
-    `<div class="formgrid">${input("search", "Doctor, facility or specialty", "search", 'placeholder="Search by name or specialty"')}${input("city", "City", "search", 'placeholder="All cities"')}</div><div class="tabs" id="filters"></div><div id="results"></div>`;
+    `<div class="formgrid">${input("search", "Doctor, facility or specialty", "search", 'placeholder="Search by name or specialty"')}${input("city", "City", "search", 'placeholder="All cities"')}</div><div class="tabs" id="filters"></div><div class="row" id="locationTools"></div><div class="directoryGrid" id="results"></div>`;
+  const initialActions = actions.length;
   const filter = () => {
+    actions.length = initialActions;
+    $("#locationTools").innerHTML =
+      btn(position ? "Clear location" : "Near me", () => {
+        if (position) {
+          position = null;
+          filter();
+          return;
+        }
+        locate((coords) => {
+          if (version !== epoch) return;
+          position = coords;
+          filter();
+        });
+      }) +
+      "<small>" +
+      (position
+        ? "Straight-line distance · providers without pins appear last."
+        : "Sort by distance on this device. Directions open Google Maps.") +
+      "</small>";
+
     let q = $("[name=search]").value.toLowerCase().trim(),
       city = $("[name=city]").value.toLowerCase().trim();
     $("#filters").innerHTML = Object.entries({
@@ -375,6 +642,8 @@ async function search(kind, version) {
       .join("");
     $("#results").innerHTML =
       dir.facilities
+        .slice()
+        .sort((a, b) => distance(a) - distance(b))
         .filter(
           (f) =>
             me.kind === "patient" || ["hospital", "clinic"].includes(f.kind),
@@ -384,7 +653,19 @@ async function search(kind, version) {
             return "";
           let times = dir.slots.filter((x) => x.facility === f.id);
           if (
-            ![f.name, f.specialty, f.kind].join(" ").toLowerCase().includes(q)
+            ![
+              f.name,
+              f.address,
+              f.departments,
+              f.specialty,
+              f.kind,
+              ...f.doctors.map((d) =>
+                [d.name, d.specialty, d.department].join(" "),
+              ),
+            ]
+              .join(" ")
+              .toLowerCase()
+              .includes(q)
           ) {
             times = times.filter((s) =>
               (s.name + " " + s.specialty).toLowerCase().includes(q),
@@ -440,21 +721,7 @@ async function search(kind, version) {
                 change("manage", { id: f.id, action: "apply" }, "practice"),
               ),
             );
-          return panel(
-            f.name,
-            f.address +
-              ", " +
-              f.city +
-              (f.beds != null
-                ? "\n" +
-                  f.beds +
-                  " beds reported available · " +
-                  date(f.updated)
-                : "") +
-              (!services && !times.length ? "\nNo published slots" : ""),
-            a,
-            f.specialty || roles[f.kind][0],
-          );
+          return listingCard(f, a, distance(f));
         })
         .join("") ||
       panel(
@@ -480,6 +747,8 @@ async function workspace(page) {
   const k = me.kind,
     doctor = k === "doctor",
     patient = k === "patient";
+  if (page === "dashboard") return dashboard();
+  if (page === "listing" && me.facility) return listingEditor();
   if (page === "records" && (doctor || patient)) {
     const { visits, requests, documents } = await api("records");
     const upload = () =>
@@ -652,6 +921,9 @@ async function workspace(page) {
     });
     return (
       heading("My profile", "Manage your private contact details.") +
+      (me.facility
+        ? link("listing", "Edit practice photo & address ↗", "primary")
+        : "") +
       '<div class="profileGrid"><aside class="card identity"><span class="monogram">' +
       esc(initials) +
       "</span><h3>" +
@@ -824,6 +1096,7 @@ async function workspace(page) {
             date(v.starts) +
               " · " +
               v.facility +
+              (patient ? " · " + v.address + ", " + v.city : "") +
               " · ₹" +
               v.fee +
               (v.paid ? " · Paid offline" : "") +
@@ -831,7 +1104,7 @@ async function workspace(page) {
               (doctor && v.status === "confirmed" && !v.consent
                 ? "\nAwaiting patient consent"
                 : ""),
-            buttons,
+            buttons + (patient ? directions(v) : ""),
             v.status,
           );
         })
@@ -854,6 +1127,7 @@ async function workspace(page) {
     const own = d.facilities.find((f) => f.id === me.facility);
     return (
       heading("Practice", me.name) +
+      link("listing", "Edit photo & address", "secondary") +
       panel(
         "₹" + rev.collected + " collected",
         rev.receipts + " offline receipts · Your own practice",
@@ -883,10 +1157,37 @@ async function workspace(page) {
         .map((m) =>
           panel(
             m.clinician,
-            m.specialty + " · " + m.name,
+            [m.specialty, m.department, m.name].filter(Boolean).join(" · "),
             m.id === me.facility
               ? m.active
-                ? btn("Publish a slot", () =>
+                ? (doctor
+                    ? ""
+                    : btn(
+                        m.department
+                          ? "Change department"
+                          : "Assign department",
+                        () =>
+                          modal(
+                            "Department for " + m.clinician,
+                            input(
+                              "department",
+                              "Department",
+                              "text",
+                              'maxlength="90" value="' +
+                                esc(m.department || m.specialty) +
+                                '"',
+                            ),
+                            (b) =>
+                              change("manage", {
+                                action: "department",
+                                id: m.id,
+                                doctor: m.doctor,
+                                department: b.department,
+                              }),
+                            "Save department",
+                          ),
+                      )) +
+                  btn("Publish a slot", () =>
                     modal(
                       "New 30-minute slot",
                       hour +
@@ -906,7 +1207,16 @@ async function workspace(page) {
                         }),
                     ),
                   )
-                : btn("Approve membership", () =>
+                : btn("Decline", () =>
+                    confirmAction("Decline application?", m.clinician, () =>
+                      change("manage", {
+                        action: "decline",
+                        id: m.id,
+                        doctor: m.doctor,
+                      }),
+                    ),
+                  ) +
+                  btn("Approve membership", () =>
                     confirmAction("Add doctor?", m.clinician, () =>
                       change("manage", {
                         action: "accept",
@@ -922,7 +1232,7 @@ async function workspace(page) {
         .join("") ||
         panel(
           "No applications yet",
-          "Verified doctors can apply from Find care.",
+          "Verified doctors can apply from Home → Join a practice.",
         )) +
       (doctor
         ? link("affiliations", "Apply to a practice ↗", "secondary")
@@ -1034,7 +1344,7 @@ async function workspace(page) {
 const publicText = {
   privacy: [
     "Privacy notice · draft",
-    "Use sample information during testing. Swastha stores optional private profile details, uploaded PDFs, account details, visit requests, sharing choices, clinical text and activity logs. Approved practices show their address to signed-in members. Your assigned doctor needs your permission to access your note. A chosen lab or pharmacy receives your name and the relevant order. Contact the operator for deletion requests. Retention and grievance procedures are under review.",
+    "Use sample information during testing. Swastha stores optional private profile details, uploaded PDFs, account details, visit requests, sharing choices, clinical text and activity logs. Practice photos, addresses, map pins and public contact details appear in the directory. Nearby sorting uses your location on this device. Directions open Google Maps with the destination. Your assigned doctor needs your permission to access your note. A chosen lab or pharmacy receives your name and the relevant order. Contact the operator for deletion requests. Retention and grievance procedures are under review.",
   ],
   terms: [
     "Terms · draft",
@@ -1051,16 +1361,7 @@ async function render(keep = false) {
   actions = [];
   let [page, kind] = location.hash.slice(1).split("/");
   page = page || "home";
-  if (me && ["home", "join", "services"].includes(page))
-    return go(
-      {
-        patient: "records",
-        doctor: "visits",
-        hospital: "practice",
-        clinic: "practice",
-        admin: "review",
-      }[me.kind] || "orders",
-    );
+  if (me && ["home", "services", "join"].includes(page)) page = "dashboard";
   header(page);
   const home = ["home", "join", "services"].includes(page);
   $("#home").hidden = !home;
@@ -1100,6 +1401,7 @@ async function render(keep = false) {
     const html = await workspace(page);
     if (v !== epoch) return;
     work.innerHTML = html;
+    if ($("#listingForm")) bindListing($("#listingForm"));
     const form = $("#editProfile");
     if (form)
       form.onsubmit = (e) =>

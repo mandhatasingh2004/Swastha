@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import { randomBytes, createHash } from "node:crypto";
 import { TOTP } from "otpauth";
 import { test } from "node:test";
@@ -188,10 +189,67 @@ test("Swastha PostgreSQL workflows", async (t) => {
         const accept = { action: "accept", id: f.ha, doctor: ids.doc };
         await call("hb", "manage", accept, 403);
         await call("ha", "manage", accept);
+        const assign = {
+          ...accept,
+          action: "department",
+          department: "Heart Centre",
+        };
+        await call("hb", "manage", assign, 403);
+        await call("ha", "manage", assign);
+        await call("ha", "manage", { ...accept, action: "decline" }, 403);
+        assert.equal(
+          (await call("pa", "directory")).facilities.find((x) => x.id === f.ha)
+            .doctors[0].department,
+          "Heart Centre",
+        );
         const publish = { ...accept, action: "publish", starts, fee: 500 };
         await call("ha", "manage", publish);
         await call("doc", "manage", { ...publish, id: f.doc }, 409);
         slot = (await call("pa", "directory")).slots[0].id;
+      },
+    );
+    await t.test(
+      "Only owners change listings and photos, active doctors show without slots",
+      async () => {
+        const photo = (
+          await sharp({
+            create: { width: 120, height: 90, channels: 3, background: "blue" },
+          })
+            .png()
+            .toBuffer()
+        ).toString("base64");
+        const data = {
+          city: "Pune",
+          address: "Park Road",
+          contact: "+91 9000000000",
+          departments: "Cardiology",
+          lat: "18.51",
+          lng: "73.85",
+          photo,
+        };
+        await call("pa", "listing", data, 403);
+        await call("ha", "listing", { ...data, id: f.hb }, 403);
+        await call("ha", "listing", { ...data, lat: "-92" }, 400);
+        await call("ha", "listing", { ...data, photo: "invalid" }, 400);
+        await call("ha", "listing", data);
+        await call("doc", "listing", data);
+        const directory = await call("pa", "directory");
+        const hospital = directory.facilities.find((x) => x.id === f.ha);
+        assert.equal(hospital.address, "Park Road");
+        assert.equal(hospital.doctors[0].photo, f.doc);
+        assert.equal(hospital.lat, 18.51);
+        const get = (who) =>
+          fetch(root + "photos/" + f.ha, {
+            headers: { cookie: cookies[who] || "" },
+          });
+        assert.equal((await get("guest")).status, 401);
+        assert.equal((await get("hb")).status, 404);
+        assert.equal(
+          (await get("pa")).headers.get("content-type"),
+          "image/webp",
+        );
+        await call("ha", "listing", { ...data, photo: null, remove: true });
+        assert.equal((await get("pa")).status, 404);
       },
     );
     let owner, other;
