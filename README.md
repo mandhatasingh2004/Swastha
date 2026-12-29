@@ -1,0 +1,48 @@
+# Swastha | Care directory and visits
+Development release. Use only fictional information. This is a new project, independent of the earlier hosted site. No default accounts, seeded providers or revenue figures.
+
+## Local run
+Use Node 24 and npm on Linux x64 as a non-root user. Other platforms are untested. On Windows use WSL2 with the folder inside the Linux filesystem. The archive includes a Flutter Web build. Run from the extracted Swastha folder.
+
+```sh
+cd api
+npm ci
+npm test
+npm run local
+```
+
+Open **http://127.0.0.1:3000** using this exact origin. The first run initializes PostgreSQL on loopback port 56447. Its database and password live in api/.local and api/.local.password. Keep both private. Stop with Ctrl+C. Tests use a different temporary cluster on 56448. If npm blocks the embedded-postgres install script on Linux x64, run the package's symlink setup in its own folder with `(cd node_modules/@embedded-postgres/linux-x64 && node scripts/hydrate-symlinks.js)`.
+
+While the server runs, create a private reviewer in a second terminal, using a new, unused email. Save its randomly generated password privately. This command runs on the server, never via public registration.
+
+```sh
+cd api
+npm run reviewer -- reviewer@example.invalid
+```
+
+## Walkthrough
+1. Register a hospital and a doctor separately with fictional registration numbers, locations and passwords of at least 12 characters. Doctor registration creates a public practice address after approval. Each public email has one account type. Sign out between accounts or use separate browser profiles.
+2. Reviewer → Review. Check registration separately and approve the two listings. Approval is manual. No external registry is contacted.
+3. Doctor → Find care → Apply to join the hospital. Hospital → Practice → Approve membership. Refresh after switching between sessions.
+4. The hospital can update reported bed availability and publish a future half-hour appointment on the hour or half hour in India. A doctor can publish for their independent practice too. The same doctor cannot publish the same time twice. Prices are whole INR. Device-local time is displayed.
+5. Patient → Find care → search by specialty, name or city → choose slot → confirm request. Hospital or independent owner confirms or declines under Visits. Payment happens outside the app.
+6. Patient → Visits → Allow doctor access. After the appointment starts the assigned doctor can finalize a visit note. The patient can read it and revoke the doctor's future access. A note is not a prescription.
+7. Emergency opens a confirmation for the phone dialler. It does not request transport.
+
+## Rebuild the client
+Flutter 3.50.4 with Dart 3.14.4 was used. From client/ run
+
+```sh
+flutter pub get
+flutter analyze
+flutter test
+flutter build web --no-web-resources-cdn --no-wasm-dry-run
+```
+
+Mobile builds require the platform toolchain. Point the app at a reachable HTTPS API origin without a trailing slash or /api suffix using `flutter run --dart-define=API_URL=https://your-host.example`. No signing or store provisioning is included. iOS needs macOS/Xcode. Browser requests use same-origin cookies. Mobile sessions reside in memory until restart or logout.
+
+## External PostgreSQL
+Apply api/migrations/001.sql to an empty database once with a migration owner. Supply DATABASE_URL and WEB_ORIGIN to the API and run npm run build followed by npm start in api/. Default binding is loopback on port 3000. Use TLS. LOCAL_HTTP=1 is for the local runner only. Use separate runtime database privileges and restrict administrative access before deployment. Review PROGRESS.md before any pilot.
+
+## Hosted evaluation build
+The root Dockerfile serves the checked-in Flutter Web release and the NestJS API on one origin. Refresh the tracked client/build/web after editing Flutter. On Railway attach a dedicated empty PostgreSQL database using DATABASE_URL, generate an HTTPS domain and set WEB_ORIGIN to its origin without a trailing slash if RAILWAY_PUBLIC_DOMAIN is unavailable. Keep LOCAL_HTTP unset. Startup initializes the schema once under an advisory lock. GET /api/ready checks database connectivity. Do not connect the local database. Use only synthetic test data. No hosted deployment is implied by this configuration.

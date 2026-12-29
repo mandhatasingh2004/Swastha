@@ -1,0 +1,14 @@
+**
+!api/
+!api/src/
+!api/src/**
+!api/migrations/
+!api/migrations/**
+!api/package*.json
+!api/tsconfig.json
+!api/admin.mjs
+!api/start-hosted.mjs
+!client/
+!client/build/
+!client/build/web/
+!client/build/web/**

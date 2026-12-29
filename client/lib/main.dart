@@ -1,0 +1,964 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'api.dart';
+
+const ink = Color(0xff102f43),
+    teal = Color(0xff007568),
+    muted = Color(0xff546d79);
+const gap = SizedBox(height: 18);
+Text label(String s, [double size = 15, Color color = ink]) => Text(
+  s,
+  style: TextStyle(
+    fontWeight: FontWeight.w700,
+    fontSize: size,
+    color: color,
+    letterSpacing: -size * .025,
+    height: 1.19,
+  ),
+);
+void main() => runApp(Swastha());
+
+class Swastha extends StatelessWidget {
+  final Api api;
+  Swastha({super.key, Api? service}) : api = service ?? Api();
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'Swastha',
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: teal,
+        primary: teal,
+        surface: Colors.white,
+        onSurface: ink,
+      ),
+      scaffoldBackgroundColor: Colors.white,
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(64, 46),
+          padding: const EdgeInsets.symmetric(horizontal: 21),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: const Color(0xfff3f7f8),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+      ),
+    ),
+    home: Home(api: api),
+  );
+}
+
+class Home extends StatefulWidget {
+  final Api api;
+  const Home({super.key, required this.api});
+  @override
+  State<Home> createState() => _HomeState();
+}
+
+class _HomeState extends State<Home> {
+  Data? me;
+  List facilities = [], slots = [], team = [], visits = [], reviews = [];
+  String page = 'Discover', error = '', query = '', city = '';
+  bool busy = false;
+  final search = TextEditingController(), location = TextEditingController();
+  String get role => me?['kind'] ?? '';
+  bool get provider => ['doctor', 'hospital', 'clinic'].contains(role);
+  bool get approved => me?['verified'] == true;
+  @override
+  void initState() {
+    super.initState();
+    refresh();
+  }
+
+  @override
+  void dispose() {
+    search.dispose();
+    location.dispose();
+    super.dispose();
+  }
+
+  void banner(String message) {
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  Future<void> run(Future<void> Function() fn) async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      error = '';
+    });
+    try {
+      await fn();
+    } catch (e) {
+      error = e is String
+          ? e
+          : 'Could not reach Swastha. Check your connection and retry.';
+      banner(error);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> load() async {
+    final call = widget.api.call;
+    me = null;
+    team = [];
+    visits = [];
+    reviews = [];
+    me = await call('me');
+    final dir = await call('directory');
+    facilities = dir['facilities'];
+    slots = dir['slots'];
+    if (approved) {
+      if (role == 'admin') {
+        reviews = await call('review');
+      } else {
+        visits = await call('visits');
+      }
+      if (provider) team = await call('team');
+    }
+    if (me == null) page = 'Discover';
+  }
+
+  Future<void> refresh() => run(load);
+  void go(String p) => setState(() => page = p);
+  Future<void> change(String path, Data data, [String? dest]) => run(() async {
+    await widget.api.call(path, data);
+    if (dest != null) page = dest;
+    await load();
+    banner('Saved');
+  });
+  Future<bool> confirm(String title, String text) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text(title),
+          content: Text(text),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('Back'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Confirm'),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+  Future<void> info(String title, String content) => showDialog<void>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text(title),
+      content: SingleChildScrollView(child: SelectableText(content)),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(c),
+          child: const Text('Close'),
+        ),
+      ],
+    ),
+  );
+  Future<void> auth([bool join = false]) async {
+    final data = <String, dynamic>{'kind': 'patient'};
+    final key = GlobalKey<FormState>();
+    String message = '';
+    bool saving = false;
+    final ok = await showDialog<bool>(
+      barrierDismissible: false,
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, update) {
+          Widget field(String k, String name) => Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: TextFormField(
+              key: ValueKey(k),
+              decoration: InputDecoration(labelText: name),
+              obscureText: k == 'password',
+              autocorrect: false,
+              validator: (s) =>
+                  s == null || s.trim().isEmpty ? 'Required' : null,
+              onSaved: (s) => data[k] = s,
+            ),
+          );
+          return AlertDialog(
+            title: Text(join ? 'Create account' : 'Welcome back'),
+            content: SingleChildScrollView(
+              child: SizedBox(
+                width: 390,
+                child: Form(
+                  key: key,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (join) ...[
+                        DropdownButtonFormField<String>(
+                          isExpanded: true,
+                          initialValue: data['kind'],
+                          items: ['patient', 'doctor', 'hospital', 'clinic']
+                              .map(
+                                (v) => DropdownMenuItem(
+                                  value: v,
+                                  child: Text(
+                                    v == 'doctor' ? 'Doctor' : v.toUpperCase(),
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (v) => update(() => data['kind'] = v),
+                        ),
+                        gap,
+                        field(
+                          'name',
+                          ['hospital', 'clinic'].contains(data['kind'])
+                              ? 'Facility name'
+                              : 'Full name',
+                        ),
+                        if (data['kind'] != 'patient') ...[
+                          field('registration', 'Registration number'),
+                          if (data['kind'] == 'doctor')
+                            field('specialty', 'Specialty'),
+                          field('city', 'Practice city'),
+                          field('address', 'Public practice address'),
+                          const Text(
+                            'Your listing stays private until reviewed.',
+                          ),
+                          gap,
+                        ],
+                      ],
+                      field('email', 'Email'),
+                      field(
+                        'password',
+                        join ? 'Password · 12+ characters' : 'Password',
+                      ),
+                      if (message.isNotEmpty)
+                        Text(
+                          message,
+                          style: const TextStyle(color: Colors.red),
+                        ),
+                      if (saving) const LinearProgressIndicator(),
+                      TextButton(
+                        onPressed: saving
+                            ? null
+                            : () => update(() {
+                                join = !join;
+                                message = '';
+                              }),
+                        child: Text(
+                          join
+                              ? 'Already registered? Sign in'
+                              : 'New here? Create account',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: saving ? null : () => Navigator.pop(c),
+                child: const Text('Close'),
+              ),
+              FilledButton(
+                onPressed: saving
+                    ? null
+                    : () async {
+                        if (!key.currentState!.validate()) return;
+                        key.currentState!.save();
+                        update(() => saving = true);
+                        try {
+                          if (join) {
+                            await widget.api.call('register', data);
+                            join = false;
+                          }
+                          await widget.api.call('login', {
+                            'email': data['email'],
+                            'password': data['password'],
+                          });
+                          if (c.mounted) Navigator.pop(c, true);
+                        } catch (e) {
+                          if (c.mounted) {
+                            update(() {
+                              message = e is String
+                                  ? e
+                                  : 'Connection failed. Please try signing in.';
+                              saving = false;
+                            });
+                          }
+                        }
+                      },
+                child: Text(join ? 'Register' : 'Sign in'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (ok == true && mounted) {
+      await refresh();
+      if (mounted && me != null) {
+        go(
+          role == 'admin'
+              ? 'Review'
+              : provider
+              ? 'Practice'
+              : 'Discover',
+        );
+      }
+    }
+  }
+
+  String date(dynamic value) {
+    final d = DateTime.parse(value).toLocal();
+    return '${d.day} ${"Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")[d.month - 1]} ${d.year} · ${d.hour.toString().padLeft(2, "0")}:${d.minute.toString().padLeft(2, "0")}';
+  }
+
+  Widget panel(
+    String title,
+    String detail,
+    List<Widget> actions, {
+    IconData icon = Icons.local_hospital_outlined,
+  }) => Container(
+    width: double.infinity,
+    margin: const EdgeInsets.only(bottom: 14),
+    padding: const EdgeInsets.all(20),
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: const Color(0xffd8e4e6)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(icon, color: teal),
+            const SizedBox(width: 12),
+            Expanded(child: label(title, 19)),
+          ],
+        ),
+        const SizedBox(height: 9),
+        Text(detail, style: const TextStyle(color: muted, height: 1.6)),
+        if (actions.isNotEmpty) ...[
+          gap,
+          Wrap(spacing: 10, runSpacing: 10, children: actions),
+        ],
+      ],
+    ),
+  );
+  Widget btn(String title, VoidCallback fn) =>
+      FilledButton.tonal(onPressed: fn, child: Text(title));
+  void find(String s) {
+    search.text = s;
+    setState(() {
+      query = s;
+      page = 'Find care';
+    });
+  }
+
+  Widget hero(bool wide) => Container(
+    height: wide ? 376 : 390,
+    clipBehavior: Clip.antiAlias,
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(30),
+      color: const Color(0xffd6ebf5),
+    ),
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        Image.asset(
+          'assets/care.webp',
+          fit: BoxFit.cover,
+          alignment: Alignment.centerRight,
+        ),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: wide ? Alignment.centerLeft : Alignment.bottomCenter,
+              end: wide ? Alignment.centerRight : Alignment.topCenter,
+              colors: const [
+                Color(0xffd3ebf7),
+                Color(0xf7d3ebf7),
+                Color(0x00d3ebf7),
+              ],
+              stops: [0, wide ? 0.38 : .35, wide ? 0.68 : .78],
+            ),
+          ),
+        ),
+        Positioned(
+          left: wide ? 44 : 22,
+          bottom: wide ? 46 : 24,
+          right: wide ? 340 : 16,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              label('SWASTHA   /   PATIENT CARE', 12, teal),
+              gap,
+              label('Find care that\nfits your life.', wide ? 52 : 34),
+              gap,
+              if (wide) ...[
+                const Text(
+                  'Choose a doctor, check fees and book a visit.',
+                  style: TextStyle(fontSize: 16),
+                ),
+                gap,
+              ],
+              FilledButton.icon(
+                onPressed: () => find(''),
+                icon: const Icon(Icons.arrow_forward),
+                iconAlignment: IconAlignment.end,
+                label: const Text('Find a doctor'),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+  List<Widget> discover(bool wide) {
+    final items = [
+      'General medicine',
+      'Dermatology',
+      'Cardiology',
+      'Dentistry',
+      'Orthopaedics',
+      'Paediatrics',
+      'Neurology',
+      'Ophthalmology',
+      'Gynaecology',
+    ];
+    return [
+      hero(wide),
+      const SizedBox(height: 34),
+      label('Browse by specialty', 24),
+      gap,
+      LayoutBuilder(
+        builder: (c, b) => Wrap(
+          spacing: 10,
+          runSpacing: 12,
+          children: [
+            for (int i = 0; i < items.length; i++)
+              SizedBox(
+                width:
+                    (b.maxWidth + 10) /
+                        (b.maxWidth > 1040
+                            ? 9
+                            : b.maxWidth > 600
+                            ? 5
+                            : 3) -
+                    10,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: () => find(items[i]),
+                  child: Column(
+                    children: [
+                      Image.asset('assets/$i.webp', height: 78),
+                      Text(
+                        items[i],
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 36),
+      label('Care on your terms', 24),
+      gap,
+      panel(
+        'Your visits, in one place',
+        'Track booking requests and control when your treating doctor can access your consultation note.',
+        [
+          btn(
+            'My visits',
+            () =>
+                me == null ? auth() : go(role == 'admin' ? 'Review' : 'Visits'),
+          ),
+        ],
+        icon: Icons.event_available,
+      ),
+      if (me == null)
+        panel(
+          'Run a practice?',
+          'Register your hospital, clinic or independent practice for review.',
+          [btn('Register a provider', () => auth(true))],
+          icon: Icons.apartment,
+        ),
+    ];
+  }
+
+  List<Widget> results() {
+    final cards = <Widget>[];
+    for (final f in facilities) {
+      final times = slots.where((x) => x['facility'] == f['id']).toList();
+      if (!f['city'].toString().toLowerCase().contains(
+        city.trim().toLowerCase(),
+      )) {
+        continue;
+      }
+      bool match(String s) =>
+          s.toLowerCase().contains(query.trim().toLowerCase());
+      if (!match('${f["name"]} ${f["specialty"] ?? ""} ${f["kind"]}')) {
+        times.removeWhere((s) => !match('${s["name"]} ${s["specialty"]}'));
+        if (times.isEmpty) continue;
+      }
+      cards.add(
+        panel(
+          f['name'],
+          '${f["specialty"] ?? f["kind"]}  ·  ${f["address"]}, ${f["city"]}${f["beds"] == null ? "" : "\n${f['beds']} beds reported available · ${date(f['updated'])}"}${times.isEmpty ? "\nNo open appointments" : ""}',
+          [
+            for (final s in times)
+              btn('${s["name"]}  ·  ${s["specialty"]}\n${date(s["starts"])}  ·  ₹${s["fee"]}', () async {
+                if (me == null) await auth();
+                if (!mounted || me == null) return;
+                if (role != 'patient') {
+                  banner('A patient account is required.');
+                  return;
+                }
+                if (await confirm(
+                  'Request a visit?',
+                  '${s["name"]} at ${f["name"]}\n${date(s["starts"])} · 30 min · ₹${s["fee"]}\nPay at the practice. Confirmation is pending until accepted.',
+                )) {
+                  await change('book', {'id': s['id']}, 'Visits');
+                }
+              }),
+            if (role == 'doctor' &&
+                approved &&
+                f['kind'] != 'doctor' &&
+                !team.any((m) => m['id'] == f['id']))
+              btn(
+                'Apply to join',
+                () => change('manage', {'action': 'apply', 'id': f['id']}),
+              ),
+          ],
+        ),
+      );
+    }
+    return [
+      label('Find care', 30),
+      gap,
+      TextField(
+        controller: search,
+        onChanged: (v) => setState(() => query = v),
+        decoration: const InputDecoration(
+          prefixIcon: Icon(Icons.search),
+          hintText: 'Doctor, hospital or specialty',
+        ),
+      ),
+      gap,
+      TextField(
+        controller: location,
+        onChanged: (v) => setState(() => city = v),
+        decoration: const InputDecoration(
+          prefixIcon: Icon(Icons.place_outlined),
+          hintText: 'City',
+        ),
+      ),
+      gap,
+      Text('${cards.length} practices · Times in your device time zone'),
+      gap,
+      ...cards,
+      if (cards.isEmpty)
+        panel(
+          'No matching practices',
+          'Try another city or specialty. Only approved providers appear here.',
+          [
+            btn('Clear filters', () {
+              location.clear();
+              city = '';
+              find('');
+            }),
+          ],
+        ),
+    ];
+  }
+
+  Future<String?> ask(String title, {bool number = false}) async {
+    String value = '';
+    return showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          autofocus: true,
+          maxLines: number ? 1 : 5,
+          keyboardType: number ? TextInputType.number : TextInputType.multiline,
+          onChanged: (s) => value = s,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, value),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> publish(Data m) async {
+    final now = DateTime.now();
+    final day = await showDatePicker(
+      context: context,
+      firstDate: now,
+      lastDate: now.add(const Duration(days: 365)),
+    );
+    if (day == null || !mounted) return;
+    final tm = await showTimePicker(
+      context: context,
+      initialTime: const TimeOfDay(hour: 10, minute: 0),
+      helpText: 'Choose :00 or :30',
+    );
+    if (tm == null || !mounted) return;
+    final t = DateTime(
+      day.year,
+      day.month,
+      day.day,
+      tm.hour,
+      tm.minute,
+    ).toUtc();
+    if (t.minute % 30 != 0) {
+      banner('Use a half-hour boundary.');
+      return;
+    }
+    final fee = await ask('Consultation fee in ₹', number: true);
+    if (fee != null) {
+      await change('manage', {
+        'action': 'publish',
+        'id': m['id'],
+        'doctor': m['doctor'],
+        'fee': int.tryParse(fee),
+        'starts': t.toIso8601String(),
+      });
+    }
+  }
+
+  List<Widget> practice() => [
+    label('Practice management', 28),
+    gap,
+    if (role == 'hospital')
+      for (final f in facilities.where(
+        (f) => f['name'] == me?['name'] && f['id'] == me?['facility'],
+      ))
+        panel('Bed availability', '${f["beds"] ?? "Not updated"}', [
+          btn('Update', () async {
+            final n = await ask('Available beds', number: true);
+            if (n != null) {
+              await change('manage', {
+                'action': 'beds',
+                'id': f['id'],
+                'beds': int.tryParse(n),
+              });
+            }
+          }),
+        ]),
+    if (team.isEmpty)
+      const Text(
+        'No team members yet. Verified doctors can apply from Find care.',
+      ),
+    for (final m in team)
+      panel(
+        '${m["clinician"]} · ${m["specialty"]}',
+        '${m["name"]} · ${m["active"] ? "Active" : "Application pending"}',
+        [
+          if (!m['active'] && role != 'doctor')
+            btn(
+              'Approve membership',
+              () => change('manage', {
+                'id': m['id'],
+                'doctor': m['doctor'],
+                'action': 'accept',
+              }),
+            ),
+          if (m['active'] && m['id'] == me?['facility'])
+            btn('Add appointment slot', () => publish(m)),
+        ],
+      ),
+    gap,
+    label('Published availability', 21),
+    gap,
+    for (final s in slots.where((s) => s['facility'] == me?['facility']))
+      ListTile(
+        title: Text(s['name']),
+        subtitle: Text(date(s['starts'])),
+        trailing: Text('₹${s["fee"]}'),
+      ),
+  ];
+  List<Widget> appointments() => [
+    label('Visits', 30),
+    gap,
+    if (visits.isEmpty)
+      panel('No visits yet', 'Requests and confirmations will appear here.', [
+        if (role == 'patient') btn('Find care', () => find('')),
+      ]),
+    for (final v in visits)
+      Builder(
+        builder: (c) {
+          final state = v['status'];
+          Future<void> act(String action) =>
+              change('visit', {'id': v['id'], 'action': action});
+          return panel(
+            '${v["patient"]} · ${v["doctor"]}',
+            '${v["facility"]} · ₹${v["fee"]}\n${date(v["starts"])} · ${state.toString().toUpperCase()}',
+            [
+              if (role == 'patient' &&
+                  ['requested', 'confirmed'].contains(state))
+                btn('Cancel visit', () async {
+                  if (await confirm(
+                    'Cancel this visit?',
+                    'The time will become available to other patients.',
+                  )) {
+                    await act('cancelled');
+                  }
+                }),
+              if (state == 'requested' &&
+                  (role != 'doctor' || v['ownPractice'] == true) &&
+                  provider) ...[
+                btn('Confirm visit', () => act('confirmed')),
+                btn('Decline', () => act('declined')),
+              ],
+              if (role == 'patient' &&
+                  ['confirmed', 'completed'].contains(state))
+                btn(
+                  v['consent'] ? 'Revoke consent' : 'Allow doctor access',
+                  () async {
+                    if (v['consent']) {
+                      await act('revoke');
+                    } else if (await confirm(
+                      'Allow note access?',
+                      'Your assigned doctor can write and read this visit’s note until you revoke access.',
+                    )) {
+                      await act('share');
+                    }
+                  },
+                ),
+              if (role == 'doctor' && state == 'confirmed')
+                if (v['consent'])
+                  btn('Complete visit', () async {
+                    final n = await ask('Final visit note');
+                    if (n != null &&
+                        await confirm(
+                          'Finalize note?',
+                          'This note will be visible to the patient and cannot be edited.',
+                        )) {
+                      await change('visit', {
+                        'id': v['id'],
+                        'action': 'completed',
+                        'note': n,
+                      });
+                    }
+                  })
+                else
+                  const Text('Waiting for patient consent'),
+              if (state == 'completed' &&
+                  (role == 'patient' ||
+                      role == 'doctor' && v['consent'] == true))
+                btn(
+                  'Read note',
+                  () => run(() async {
+                    final r = await widget.api.call('visit', {
+                      'id': v['id'],
+                      'action': 'read',
+                    });
+                    if (mounted) await info('Visit note', r['note']);
+                  }),
+                ),
+            ],
+            icon: Icons.calendar_month,
+          );
+        },
+      ),
+  ];
+  @override
+  Widget build(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= 880;
+    final nav = [
+      'Discover',
+      'Find care',
+      if (approved && role != 'admin') 'Visits',
+      if (provider) 'Practice',
+      if (role == 'admin') 'Review',
+    ];
+    return Scaffold(
+      body: SafeArea(
+        child: Stack(
+          children: [
+            AbsorbPointer(
+              absorbing: busy,
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1210),
+                  child: ListView(
+                    key: ValueKey(page),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: wide ? 36 : 16,
+                      vertical: 16,
+                    ),
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.spa_rounded, color: teal, size: 30),
+                          const SizedBox(width: 5),
+                          label('Swastha', wide ? 25 : 20),
+                          const Spacer(),
+                          if (wide)
+                            for (final n in nav)
+                              TextButton(
+                                onPressed: () => go(n),
+                                child: label(n, 14, n == page ? teal : muted),
+                              ),
+                          if (wide) const Spacer(),
+                          IconButton(
+                            onPressed: refresh,
+                            tooltip: 'Refresh',
+                            icon: const Icon(Icons.refresh, size: 20),
+                          ),
+                          if (me == null) ...[
+                            if (wide)
+                              TextButton(
+                                onPressed: () => auth(true),
+                                child: const Text('Register'),
+                              ),
+                            FilledButton(
+                              onPressed: () => auth(),
+                              child: const Text('Sign in'),
+                            ),
+                          ] else
+                            IconButton(
+                              tooltip: 'Sign out',
+                              icon: const Icon(Icons.logout),
+                              onPressed: () => change('logout', {}, 'Discover'),
+                            ),
+                        ],
+                      ),
+                      if (!wide)
+                        Wrap(
+                          children: [
+                            for (final n in nav)
+                              TextButton(
+                                onPressed: () => go(n),
+                                child: label(n, 14, n == page ? teal : muted),
+                              ),
+                          ],
+                        ),
+                      if (me != null)
+                        Text(
+                          '${me!["name"]} · $role',
+                          style: const TextStyle(color: muted),
+                        ),
+                      gap,
+                      if (error.isNotEmpty)
+                        Text(error, style: const TextStyle(color: Colors.red)),
+                      if (provider && !approved)
+                        panel(
+                          'Review pending',
+                          'Your practice is private. Refresh after approval.',
+                          [],
+                        ),
+                      if (page == 'Discover')
+                        ...discover(wide)
+                      else if (page == 'Find care')
+                        ...results()
+                      else if (page == 'Visits' && approved)
+                        ...appointments()
+                      else if (page == 'Practice' && provider && approved)
+                        ...practice()
+                      else if (page == 'Review' && role == 'admin') ...[
+                        label('Provider review', 28),
+                        gap,
+                        if (reviews.isEmpty)
+                          const Text('No pending registrations.'),
+                        for (final r in reviews)
+                          panel(
+                            r['name'],
+                            '${r["kind"]} · ${r["registration"]}\n${r["address"]}, ${r["city"]}',
+                            [
+                              btn('Approve listing', () async {
+                                if (await confirm(
+                                  'Approve provider?',
+                                  'Confirm you independently verified the licence, identity and practice address.',
+                                )) {
+                                  await change('verify', {'id': r['id']});
+                                }
+                              }),
+                            ],
+                          ),
+                      ],
+                      gap,
+                      const Divider(),
+                      Wrap(
+                        children: [
+                          TextButton(
+                            onPressed: () => info(
+                              'Privacy · draft',
+                              'For evaluation with fictional data only. Account details, appointment activity, access logs and consent are stored on this server. Approved practice addresses are public. Visit notes are limited to the patient and assigned doctor with consent. Contact the operator directly for removal. Retention and grievance procedures are pending review.',
+                            ),
+                            child: const Text('Privacy'),
+                          ),
+                          TextButton(
+                            onPressed: () => info(
+                              'Terms · draft',
+                              'For evaluation only. Use fictional information. Booking requests require practice confirmation. No payment is collected here. This service cannot dispatch an ambulance or provide medical advice.',
+                            ),
+                            child: const Text('Terms'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 95),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (busy) const LinearProgressIndicator(),
+            Positioned(
+              bottom: 14,
+              right: 18,
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xffa8273e),
+                ),
+                onPressed: () async {
+                  if (await confirm(
+                    'Emergency · India',
+                    'Open your dialler for 112? Swastha does not dispatch an ambulance.',
+                  )) {
+                    try {
+                      if (!await launchUrl(Uri.parse('tel:112'))) {
+                        banner('Dial 112 from your phone.');
+                      }
+                    } catch (_) {
+                      banner('Dial 112 from your phone.');
+                    }
+                  }
+                },
+                icon: const Icon(Icons.phone_in_talk_outlined, size: 18),
+                label: const Text('Emergency · 112'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
