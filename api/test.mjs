@@ -43,6 +43,8 @@ test("Swastha PostgreSQL workflows", async (t) => {
         doc: "doctor",
         ha: "hospital",
         hb: "clinic",
+        lab: "lab",
+        shop: "pharmacy",
       })) {
         const fields = {
           email: name + "@test.invalid",
@@ -145,6 +147,63 @@ test("Swastha PostgreSQL workflows", async (t) => {
         2,
       );
     });
+    await t.test("Receipts are isolated by ownership", async () => {
+      await call("hb", "receipt", { id: v }, 403);
+      await call("ha", "receipt", { id: v });
+      await call("ha", "receipt", { id: v }, 409);
+      assert.equal((await call("ha", "revenue")).collected, "500");
+      assert.equal((await call("hb", "revenue")).collected, "0");
+      await call(owner, "revenue", undefined, 403);
+    });
+    await t.test(
+      "Orders require consent and explicit patient routing",
+      async () => {
+        const issue = {
+          id: v,
+          action: "issue",
+          kind: "pharmacy",
+          details: "Synthetic order",
+        };
+        await call("doc", "order", issue, 403);
+        await call(owner, "visit", { id: v, action: "share" });
+        const { id } = await call("doc", "order", issue);
+        await call(
+          other,
+          "order",
+          { id, action: "send", provider: f.shop },
+          403,
+        );
+        await call(
+          owner,
+          "order",
+          { id, action: "send", provider: f.lab },
+          403,
+        );
+        await call(owner, "order", { id, action: "send", provider: f.shop });
+        await call("lab", "order", { id, action: "accepted" }, 403);
+        await call("shop", "order", { id, action: "accepted" });
+        await call("shop", "order", {
+          id,
+          action: "complete",
+          result: "fulfilled",
+        });
+        assert.equal((await call(owner, "orders"))[0].result, "fulfilled");
+        assert.deepEqual(await call(other, "orders"), []);
+        const lab = await call("doc", "order", { ...issue, kind: "lab" });
+        await call(owner, "order", {
+          id: lab.id,
+          action: "send",
+          provider: f.lab,
+        });
+        await call("lab", "order", {
+          id: lab.id,
+          action: "accepted",
+          scheduled: starts,
+        });
+        await call(owner, "visit", { id: v, action: "revoke" });
+        assert.deepEqual(await call("doc", "orders"), []);
+      },
+    );
     await t.test("Logout revokes session", async () => {
       await call(owner, "logout", {});
       await call(owner, "me", undefined, 401);

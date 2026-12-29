@@ -12,3 +12,5 @@
 !client/build/
 !client/build/web/
 !client/build/web/**
+!portal/
+!portal/**

@@ -50,3 +50,4 @@ export async function log(
     [actor, action, subject],
   );
 }
+db.on("error", (error) => console.error("Idle PostgreSQL connection closed", error.name));

@@ -1,0 +1,772 @@
+const $ = (s) => document.querySelector(s),
+  work = $("#workspace"),
+  dialog = $("#modal");
+const esc = (x) =>
+  String(x ?? "").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
+const date = (x) =>
+  new Date(x).toLocaleString("en-IN", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+const roles = {
+  patient: ["Patient", "Book care and manage records"],
+  doctor: ["Doctor", "Independent, hospital or clinic"],
+  hospital: ["Hospital", "Teams, beds and schedules"],
+  clinic: ["Clinic", "Doctors and appointments"],
+  lab: ["Diagnostic lab", "Test requests and reports"],
+  pharmacy: ["Pharmacy", "Review medicine requests"],
+  admin: ["Platform reviewer", "Review provider applications"],
+};
+const paths = [
+  ["Find a doctor", "Search by name, location or specialty", "find", 0],
+  [
+    "Hospitals & clinics",
+    "Check facilities and bed updates",
+    "find/hospital",
+    2,
+  ],
+  ["Lab tests", "Send a doctor’s request to a lab", "orders", 1],
+  ["Medicines", "Choose a pharmacy for a medicine request", "orders", 3],
+  ["My health file", "Visit notes and sharing permissions", "visits", 6],
+];
+$("#paths").innerHTML = paths
+  .map(
+    ([n, d, p, i]) =>
+      `<a class="path rise" href="#${p}"><img src="/${i}.webp" alt=""><strong>${n}</strong><span>${d}</span><b>↗</b></a>`,
+  )
+  .join("");
+let me,
+  dir,
+  epoch = 0,
+  timer,
+  actions = [],
+  next = "",
+  saving = false,
+  profile;
+const notify = (s) => {
+  const t = $("#toast");
+  t.textContent = s;
+  t.hidden = false;
+  clearTimeout(timer);
+  timer = setTimeout(() => (t.hidden = true), 4400);
+};
+async function api(path, data) {
+  const r = await fetch("/api/" + path, {
+    method: data ? "POST" : "GET",
+    headers: { "Content-Type": "application/json" },
+    body: data ? JSON.stringify(data) : undefined,
+    signal: AbortSignal.timeout(18000),
+  });
+  if (r.status === 401 && path === "me") return null;
+  if (r.status === 401 && path !== "login") {
+    me = null;
+    next = location.hash.slice(1);
+    go("login");
+  }
+  const j = await r.json();
+  if (!r.ok)
+    throw Error(
+      r.status === 429
+        ? "Please wait a minute before trying again."
+        : j.message || "Request failed.",
+    );
+  return j;
+}
+const link = (href, label, cls = "") =>
+  `<a class="${cls}" href="#${href}">${label}</a>`;
+const btn = (s, fn, cls = "secondary") =>
+  `<button type="button" class="${cls}" data-act="${actions.push(fn) - 1}">${s}</button>`;
+const go = (p) => (location.hash === "#" + p ? render() : (location.hash = p));
+const tag = (t) => `<span class="tag">${esc(t)}</span>`;
+const panel = (t, p = "", a = "", status = "") =>
+  `<article class="card">${status ? tag(status) : ""}<h3>${esc(t)}</h3><p>${esc(p)}</p>${a ? '<div class="row">' + a + "</div>" : ""}</article>`;
+const heading = (title, sub) =>
+  tag(me ? roles[me.kind][0] : "Swastha") +
+  `<h2>${esc(title)}</h2><p>${esc(sub)}</p>`;
+const input = (k, l, type = "text", extra = "") =>
+  `<label>${l}<input type="${type}" name="${k}" required ${extra}></label>`;
+const pass = (reg) =>
+  `<div class="pass">${input("password", "Password", "password", `autocomplete="${reg ? "new" : "current"}-password" maxlength="128" ${reg ? 'minlength="12"' : ""}`)}<button type="button" data-show>Show</button></div>`;
+const err = '<div role="alert" class="error"></div>';
+const hour = input(
+  "starts",
+  "Date & time · :00 or :30",
+  "datetime-local",
+  'step="1800"',
+);
+function modal(title, body, fn, submit = "Confirm") {
+  dialog.innerHTML = `<h3>${esc(title)}</h3><form>${body}${err}<div class="row"><button class="action">${submit}</button><button type="button" class="secondary" data-close>Back</button></div></form>`;
+  dialog.querySelector("form").onsubmit = (e) =>
+    submitForm(e, async (b) => {
+      await fn(b);
+      dialog.close();
+    });
+  dialog.showModal();
+}
+async function submitForm(e, fn) {
+  e.preventDefault();
+  if (saving) return;
+  const f = e.currentTarget,
+    button = f.querySelector(".action"),
+    error = f.querySelector(".error");
+  button.disabled = true;
+  saving = true;
+  error.textContent = "";
+  try {
+    await fn(Object.fromEntries(new FormData(f)));
+  } catch (ex) {
+    error.textContent = ex.message;
+  } finally {
+    button.disabled = saving = false;
+  }
+}
+async function change(path, data, dest) {
+  await api(path, data);
+  notify("Saved");
+  dialog.close();
+  if (dest) go(dest);
+  else await render(true);
+}
+function confirmAction(title, detail, fn, submit) {
+  modal(title, "<p>" + esc(detail) + "</p>", fn, submit);
+}
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.hasAttribute("data-show")) {
+    const p = b.previousElementSibling.querySelector("input");
+    p.type = p.type === "password" ? "text" : "password";
+    b.textContent = p.type === "text" ? "Hide" : "Show";
+  }
+  if (b.hasAttribute("data-close")) dialog.close();
+  if (b.dataset.act != null) {
+    try {
+      await actions[+b.dataset.act]?.();
+    } catch (ex) {
+      notify(ex.message);
+    }
+  }
+});
+const clinic = () => ["hospital", "clinic", "doctor"].includes(me?.kind);
+const canOrder = () =>
+  ["patient", "doctor", "lab", "pharmacy"].includes(me?.kind);
+function header(page) {
+  let items = [["find", "Find care"]];
+  if (!me) items.push(["services", "Services"], ["join", "For providers"]);
+  else if (me.verified) {
+    if (me.kind === "patient" || clinic()) items.push(["visits", "Visits"]);
+    if (canOrder())
+      items.push([
+        "orders",
+        me.kind === "patient" ? "Tests & medicines" : "Orders",
+      ]);
+    if (clinic()) items.push(["practice", "Practice"]);
+    if (me.kind === "admin") items.push(["review", "Review"]);
+  }
+  $("#nav").className = "";
+  $("#nav").innerHTML = items
+    .map(([p, t]) => link(p, t, p === page ? "active" : ""))
+    .join("");
+  $("#controls").innerHTML =
+    (me
+      ? link("account", esc(me.name.split(" ")[0].slice(0, 11)), "primary")
+      : link("login", "Sign in") + link("register", "Register", "primary")) +
+    btn("Menu", () => $("#nav").classList.toggle("open"), "menu");
+}
+function auth(reg, kind) {
+  const pick = reg && !roles[kind],
+    provider = kind === "provider";
+  if (kind === "admin") return go("login");
+  work.innerHTML = `<div class="auth"><aside>${heading(reg ? (pick ? "Join Swastha." : roles[kind][0] + " registration") : "Welcome back.", reg ? (pick ? "Choose the account that fits your work or care." : "Use fictional details only. " + (kind === "patient" ? "You control who can read your notes." : "We review provider details before publishing your listing.")) : "Sign in with your registered email. Your account opens the right workspace automatically.")}<img src="care.webp" alt=""></aside><div class="card">${
+    pick
+      ? `<h3>Choose your role</h3><div class="grid">${Object.entries(roles)
+          .filter(([k]) => k !== "admin" && (!provider || k !== "patient"))
+          .map(([k, [n, d]]) =>
+            link("register/" + k, n + " ↗<small>" + d + "</small>", "role"),
+          )
+          .join(
+            "",
+          )}</div><p>Hospital and clinic doctors register as doctors, then apply to join a verified practice.</p>`
+      : `
+<form id="auth"><h3>${reg ? "Your details" : "Sign in"}</h3>
+${reg ? link("register", "← Change role", "textbtn") + input("name", ["patient", "doctor"].includes(kind) ? "Full name" : "Facility name", "text", 'maxlength="100" autocomplete="name"') : ""}
+${reg && kind !== "patient" ? input("registration", "Registration or licence number") + (kind === "doctor" ? input("specialty", "Specialty") : "") + input("city", "City") + input("address", "Public practice address") : ""}
+${input("email", "Email", "email", 'autocomplete="username" maxlength="254"')}${pass(reg)}
+${reg ? "<small>Use at least 12 characters.</small>" + input("repeat", "Confirm password", "password", 'autocomplete="new-password"') + '<label><input type="checkbox" required> I agree to the <a target="_blank" class="textbtn" href="#terms">terms</a> and have read the <a target="_blank" class="textbtn" href="#privacy">privacy notice</a>.</label>' : ""}
+${err}<button class="action">${reg ? "Create account" : "Sign in"} ↗</button></form>`
+  }
+<br>${reg ? link("login", "Already registered? Sign in", "textbtn") : link("register", "New here? Create account", "textbtn")}</div></div>`;
+  if (!pick)
+    $("#auth").onsubmit = (e) =>
+      submitForm(e, async (b) => {
+        if (reg) {
+          if (b.password !== b.repeat) throw Error("Passwords do not match.");
+          delete b.repeat;
+          await api("register", { ...b, kind });
+        }
+        await api("login", { email: b.email, password: b.password });
+        me = await api("me");
+        if (!me)
+          throw Error(
+            "Session could not be saved. Allow cookies and try again.",
+          );
+        const dest = next;
+        next = "";
+        go(
+          !me.verified
+            ? "account"
+            : dest && me.kind === "patient"
+              ? dest
+              : {
+                  doctor: "visits",
+                  hospital: "practice",
+                  clinic: "practice",
+                  admin: "review",
+                  lab: "orders",
+                  pharmacy: "orders",
+                  patient: "find",
+                }[me.kind],
+        );
+      });
+}
+async function search(kind, version) {
+  dir = await api("directory");
+  if (version !== epoch) return;
+  work.innerHTML =
+    heading(
+      "Find care",
+      "Choose a verified provider. Times are shown in your device time zone.",
+    ) +
+    `<div class="formgrid">${input("search", "Doctor, facility or specialty", "search", 'placeholder="Search by name or specialty"')}${input("city", "City", "search", 'placeholder="All cities"')}</div><div class="tabs" id="filters"></div><div id="results"></div>`;
+  const filter = () => {
+    let q = $("[name=search]").value.toLowerCase().trim(),
+      city = $("[name=city]").value.toLowerCase().trim();
+    $("#filters").innerHTML = Object.entries({
+      "": "All",
+      doctor: "Doctors",
+      hospital: "Hospitals",
+      clinic: "Clinics",
+      lab: "Labs",
+      pharmacy: "Pharmacies",
+    })
+      .map(([k, t]) =>
+        btn(
+          t,
+          () => {
+            kind = k;
+            filter();
+          },
+          k === (kind || "") ? "active" : "",
+        ),
+      )
+      .join("");
+    $("#results").innerHTML =
+      dir.facilities
+        .map((f) => {
+          if ((kind && f.kind !== kind) || !f.city.toLowerCase().includes(city))
+            return "";
+          let times = dir.slots.filter((x) => x.facility === f.id);
+          if (
+            ![f.name, f.specialty, f.kind].join(" ").toLowerCase().includes(q)
+          ) {
+            times = times.filter((s) =>
+              (s.name + " " + s.specialty).toLowerCase().includes(q),
+            );
+            if (!times.length) return "";
+          }
+          const services = ["lab", "pharmacy"].includes(f.kind);
+          let a = services
+            ? link("orders", "View doctor requests", "secondary")
+            : times
+                .map((s) =>
+                  btn(
+                    esc(
+                      s.name +
+                        " · " +
+                        s.specialty +
+                        " · " +
+                        date(s.starts) +
+                        " · ₹" +
+                        s.fee,
+                    ),
+                    () => {
+                      if (!me) {
+                        next = "find";
+                        return go("login");
+                      }
+                      if (me.kind !== "patient")
+                        return notify("Book from a patient account.");
+                      confirmAction(
+                        "Request appointment",
+                        s.name +
+                          " at " +
+                          f.name +
+                          "\n" +
+                          date(s.starts) +
+                          " · 30 minutes · ₹" +
+                          s.fee +
+                          "\nPay at the practice after confirmation.",
+                        () => change("book", { id: s.id }, "visits"),
+                        "Request visit",
+                      );
+                    },
+                  ),
+                )
+                .join("");
+          if (
+            me?.kind === "doctor" &&
+            me.verified &&
+            ["hospital", "clinic"].includes(f.kind)
+          )
+            a += btn("Apply to join", () =>
+              confirmAction("Join this team?", f.name, () =>
+                change("manage", { id: f.id, action: "apply" }, "practice"),
+              ),
+            );
+          return panel(
+            f.name,
+            f.address +
+              ", " +
+              f.city +
+              (f.beds != null
+                ? "\n" +
+                  f.beds +
+                  " beds reported available · " +
+                  date(f.updated)
+                : "") +
+              (!services && !times.length ? "\nNo published slots" : ""),
+            a,
+            f.specialty || roles[f.kind][0],
+          );
+        })
+        .join("") ||
+      panel(
+        "No matching providers",
+        q || city || kind
+          ? "Try another filter or city."
+          : "Providers appear here once their registration is approved.",
+        q || city || kind
+          ? btn("Clear filters", () => {
+              $("[name=search]").value = $("[name=city]").value = "";
+              kind = "";
+              filter();
+            })
+          : !me
+            ? link("register/provider", "Register a practice", "secondary")
+            : "",
+      );
+  };
+  work.querySelectorAll("input").forEach((x) => (x.oninput = filter));
+  filter();
+}
+async function workspace(page) {
+  const k = me.kind,
+    doctor = k === "doctor",
+    patient = k === "patient";
+  if (page === "account" || !me.verified)
+    return (
+      heading(me.name, roles[k][0]) +
+      panel(
+        me.verified ? "Account active" : "Provider review pending",
+        me.verified
+          ? "Your account is signed in on this device."
+          : "Your listing stays private while your registration is reviewed.",
+        btn("Refresh", () => render()) +
+          btn("Sign out", async () => {
+            await api("logout", {});
+            me = null;
+            next = "";
+            go("home");
+          }),
+      )
+    );
+  if (page === "review" && k === "admin") {
+    const list = await api("review");
+    return (
+      heading(
+        "Provider review",
+        "Check registration and identity independently before approving.",
+      ) +
+      (list
+        .map((a) =>
+          panel(
+            a.name,
+            [a.registration, a.specialty, a.address, a.city]
+              .filter(Boolean)
+              .join(" · "),
+            btn("Review", () =>
+              confirmAction(
+                "Publish this provider?",
+                a.name +
+                  " · Confirm you have verified their identity, registration and address.",
+                () => change("verify", { id: a.id }),
+                "Approve",
+              ),
+            ),
+            roles[a.kind][0],
+          ),
+        )
+        .join("") || panel("Queue clear", "No pending applications."))
+    );
+  }
+  if (page === "visits" && (clinic() || patient)) {
+    const list = await api("visits");
+    return (
+      heading("Visits", "Appointments and visit notes · Local device time") +
+      (list
+        .map((v) => {
+          let buttons = "";
+          const id = v.id;
+          const act = (s, a, d) =>
+            btn(s, () =>
+              confirmAction(s + "?", d || date(v.starts), () =>
+                change("visit", { id, action: a }),
+              ),
+            );
+          if (patient && ["requested", "confirmed"].includes(v.status))
+            buttons += act("Cancel visit", "cancelled");
+          if (clinic() && v.ownPractice && v.status === "requested")
+            buttons +=
+              act("Confirm visit", "confirmed") + act("Decline", "declined");
+          if (patient && ["confirmed", "completed"].includes(v.status))
+            buttons += v.consent
+              ? act(
+                  "Revoke sharing",
+                  "revoke",
+                  "Your doctor will lose access to the note and related orders. Previously sent requests stay with the chosen provider.",
+                )
+              : act(
+                  "Allow doctor access",
+                  "share",
+                  "The assigned doctor can write and read this note and issue related requests until you revoke access.",
+                );
+          if (doctor && v.status === "confirmed" && v.consent)
+            buttons += btn("Finalize visit", () =>
+              modal(
+                "Final visit note",
+                '<label>Visible to the patient. Cannot be edited.<textarea required name="note" maxlength="4000"></textarea></label>',
+                (b) => change("visit", { id, action: "completed", ...b }),
+              ),
+            );
+          if (v.status === "completed") {
+            if (patient || (doctor && v.consent))
+              buttons += btn("Read note", async () => {
+                const data = await api("visit", { id, action: "read" });
+                dialog.innerHTML =
+                  "<h3>Consultation note</h3><p>" +
+                  esc(data.note) +
+                  '</p><button class="secondary" data-close>Close</button>';
+                dialog.showModal();
+              });
+            if (doctor && v.consent)
+              for (const kind of ["lab", "pharmacy"])
+                buttons += btn(
+                  kind === "lab" ? "Request lab test" : "Medicine request",
+                  () =>
+                    modal(
+                      "New request",
+                      '<p>Evaluation only. This is not a signed prescription.</p><label>Instructions<textarea name="details" required maxlength="1800"></textarea></label>',
+                      (b) =>
+                        change(
+                          "order",
+                          { id, kind, action: "issue", ...b },
+                          "orders",
+                        ),
+                    ),
+                );
+            if (v.ownPractice && !v.paid)
+              buttons += btn("Record payment", () =>
+                confirmAction(
+                  "Confirm offline payment",
+                  "Record ₹" +
+                    v.fee +
+                    " received at the practice. This cannot be undone.",
+                  () => change("receipt", { id }),
+                ),
+              );
+          }
+          return panel(
+            patient ? v.doctor : v.patient,
+            date(v.starts) +
+              " · " +
+              v.facility +
+              " · ₹" +
+              v.fee +
+              (v.paid ? " · Paid offline" : "") +
+              (!patient ? "\nDoctor · " + v.doctor : "") +
+              (doctor && v.status === "confirmed" && !v.consent
+                ? "\nAwaiting patient consent"
+                : ""),
+            buttons,
+            v.status,
+          );
+        })
+        .join("") ||
+        panel(
+          "No visits yet",
+          "New requests and appointments appear here.",
+          patient
+            ? link("find", "Find care", "primary")
+            : link("practice", "Manage practice", "primary"),
+        ))
+    );
+  }
+  if (page === "practice" && clinic()) {
+    const [members, d, rev] = await Promise.all([
+      api("team"),
+      api("directory"),
+      api("revenue"),
+    ]);
+    const own = d.facilities.find((f) => f.id === me.facility);
+    return (
+      heading("Practice", me.name) +
+      panel(
+        "₹" + rev.collected + " collected",
+        rev.receipts + " offline receipts · Your own practice",
+        k === "hospital"
+          ? btn("Update beds", () =>
+              modal(
+                "Bed availability",
+                input(
+                  "beds",
+                  "Available beds",
+                  "number",
+                  'min="0" max="100000"',
+                ),
+                (b) =>
+                  change("manage", {
+                    id: me.facility,
+                    beds: +b.beds,
+                    action: "beds",
+                  }),
+              ),
+            )
+          : "",
+        own?.beds != null ? own.beds + " beds available" : "Collections",
+      ) +
+      "<h3>Clinical team</h3>" +
+      (members
+        .map((m) =>
+          panel(
+            m.clinician,
+            m.specialty + " · " + m.name,
+            m.id === me.facility
+              ? m.active
+                ? btn("Publish a slot", () =>
+                    modal(
+                      "New 30-minute slot",
+                      hour +
+                        input(
+                          "fee",
+                          "Visit fee in ₹",
+                          "number",
+                          'min="0" max="1000000"',
+                        ),
+                      (b) =>
+                        change("manage", {
+                          id: m.id,
+                          doctor: m.doctor,
+                          starts: new Date(b.starts).toISOString(),
+                          fee: +b.fee,
+                          action: "publish",
+                        }),
+                    ),
+                  )
+                : btn("Approve membership", () =>
+                    confirmAction("Add doctor?", m.clinician, () =>
+                      change("manage", {
+                        action: "accept",
+                        id: m.id,
+                        doctor: m.doctor,
+                      }),
+                    ),
+                  )
+              : "",
+            m.active ? "Active" : "Pending",
+          ),
+        )
+        .join("") ||
+        panel(
+          "No applications yet",
+          "Verified doctors can apply from Find care.",
+        )) +
+      (doctor ? link("find", "Apply to a practice ↗", "secondary") : "") +
+      "<h3>Open slots</h3>" +
+      (d.slots
+        .filter((s) => s.facility === me.facility)
+        .map((s) => panel(s.name, date(s.starts) + " · ₹" + s.fee))
+        .join("") || "<p>No published times available.</p>")
+    );
+  }
+  if (page === "orders" && canOrder()) {
+    const list = await api("orders"),
+      providers = patient ? (await api("directory")).facilities : [];
+    return (
+      heading(
+        patient ? "Tests & medicines" : "Orders",
+        "Evaluation only. Text requests are not valid prescriptions or diagnostic reports.",
+      ) +
+      (list
+        .map((q) => {
+          const id = q.id;
+          let a = "";
+          if (patient && ["issued", "declined"].includes(q.state)) {
+            const opts = providers.filter((x) => x.kind === q.kind);
+            a = opts.length
+              ? btn("Choose provider", () =>
+                  modal(
+                    "Send request",
+                    '<label>Share these instructions and your name with<select name="provider">' +
+                      opts
+                        .map(
+                          (x) =>
+                            '<option value="' +
+                            x.id +
+                            '">' +
+                            esc(x.name + " · " + x.city) +
+                            "</option>",
+                        )
+                        .join("") +
+                      "</select></label>",
+                    (b) => change("order", { id, action: "send", ...b }),
+                    "Send",
+                  ),
+                )
+              : "No approved provider available yet.";
+          }
+          if (k === q.kind && q.state === "requested")
+            a =
+              btn("Accept", () =>
+                modal(
+                  "Accept request",
+                  k === "lab"
+                    ? hour
+                    : "<p>Confirm you reviewed the medicine request.</p>",
+                  (b) =>
+                    change("order", {
+                      id,
+                      action: "accepted",
+                      scheduled: b.starts
+                        ? new Date(b.starts).toISOString()
+                        : null,
+                    }),
+                ),
+              ) +
+              btn("Decline", () =>
+                confirmAction("Decline request?", q.patient, () =>
+                  change("order", { id, action: "declined" }),
+                ),
+              );
+          if (k === q.kind && q.state === "accepted")
+            a = btn("Complete", () =>
+              modal(
+                "Complete request",
+                '<label>Result or fulfillment note<textarea required name="result" maxlength="4000"></textarea></label>',
+                (b) => change("order", { id, action: "complete", ...b }),
+              ),
+            );
+          return panel(
+            q.kind === "lab" ? "Lab test" : "Medicine request",
+            [
+              q.patient + " · " + q.doctor,
+              q.details,
+              q.destination,
+              q.scheduled ? date(q.scheduled) : "",
+              q.result,
+            ]
+              .filter(Boolean)
+              .join("\n"),
+            a,
+            q.state,
+          );
+        })
+        .join("") ||
+        panel(
+          "No orders yet",
+          patient
+            ? "Once your doctor issues a request, you can choose a lab or pharmacy here."
+            : "Assigned orders appear here.",
+        ))
+    );
+  }
+  return panel(
+    "Access unavailable",
+    "This section is not available for your account.",
+    link("account", "My account", "secondary"),
+  );
+}
+const publicText = {
+  privacy: [
+    "Privacy notice · draft",
+    "Use fictional data only. Swastha stores account details, visit requests, sharing choices, clinical text and activity logs. Approved practices show their address publicly. Your assigned doctor needs your permission to access your note. A chosen lab or pharmacy receives your name and the relevant order. Contact the operator for deletion requests. Retention and grievance procedures are under review.",
+  ],
+  terms: [
+    "Terms · draft",
+    "This evaluation service is for fictional information only. Do not use it for treatment or dispensing. Providers approve requests and collect payment separately. No ambulance is dispatched.",
+  ],
+  emergency: [
+    "Emergency assistance",
+    "India · The call button opens your dialler. Swastha cannot send an ambulance or confirm emergency care.",
+  ],
+};
+async function render(keep = false) {
+  const v = ++epoch;
+  if (dialog.open) dialog.close();
+  actions = [];
+  let [page, kind] = location.hash.slice(1).split("/");
+  page = page || "home";
+  header(page);
+  const home = ["home", "join", "services"].includes(page);
+  $("#home").hidden = !home;
+  work.hidden = home;
+  if (!keep) window.scrollTo({ top: 0, behavior: "instant" });
+  if (home) {
+    if (page !== "home") $("#" + page).scrollIntoView();
+    return;
+  }
+  work.innerHTML = "<p>Loading…</p>";
+  try {
+    if (publicText[page]) {
+      work.innerHTML =
+        heading(...publicText[page]) +
+        (page === "emergency"
+          ? '<a class="action" href="tel:112">Call 112</a>'
+          : "");
+      return;
+    }
+    if (page === "find") return await search(kind, v);
+    if (["login", "register"].includes(page)) {
+      if (me) return go("account");
+      return auth(page === "register", kind);
+    }
+    if (!me) {
+      next = page;
+      return go("login");
+    }
+    const html = await workspace(page);
+    if (v === epoch) work.innerHTML = html;
+  } catch (e) {
+    if (v === epoch)
+      work.innerHTML = panel(
+        "Could not load this page",
+        e.message,
+        btn("Try again", () => render()),
+      );
+  }
+}
+addEventListener("hashchange", () => render());
+addEventListener("pageshow", (e) => {
+  if (e.persisted) location.reload();
+});
+api("me")
+  .then((a) => {
+    me = a;
+  })
+  .catch(() => notify("Could not check your session. Please refresh."))
+  .finally(() => render());

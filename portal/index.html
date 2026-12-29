@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>Swastha — Find care</title>
+    <meta name="theme-color" content="#0b0c0c" />
+    <link
+      rel="preload"
+      href="/m.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="icon" href="/mark.svg" />
+  </head>
+  <body>
+    <header>
+      <a href="#home" class="brand"><img alt="" src="mark.svg" />Swastha</a>
+      <nav id="nav"></nav>
+      <div class="controls" id="controls"></div>
+    </header>
+    <main id="home">
+      <section id="intro">
+        <div class="stage">
+          <div class="pitch">
+            <span class="eyebrow"><i></i> Healthcare · India</span>
+            <h1>Find a doctor.<br />Stay connected.</h1>
+            <a class="primary" href="#find">Find care <span>→</span></a>
+          </div>
+          <div class="word" aria-hidden="true">
+            <div id="letters">Swastha</div>
+            <div class="object" id="object"><img src="mark.svg" alt="" /></div>
+          </div>
+          <div class="below">
+            <a href="#services" class="scroll"><b>↓</b> Explore services</a>
+            <p>
+              Book appointments, share records with your doctor and follow up on
+              tests in one place.
+            </p>
+          </div>
+          <div class="bottom">
+            <span>01 / 03</span
+            ><button id="motion" aria-label="Pause animation">
+              Ⅱ &nbsp; Pause motion
+            </button>
+          </div>
+        </div>
+      </section>
+      <section id="services">
+        <div class="sectionline">
+          <span>02 / 03</span><span>Patient services</span>
+        </div>
+        <h2>What do you need?</h2>
+        <div id="paths"></div>
+      </section>
+      <section id="join">
+        <div class="sectionline">
+          <span>03 / 03</span><span>For providers</span>
+        </div>
+        <div class="split">
+          <div>
+            <h2>Bring your<br />practice online.</h2>
+            <p>
+              Join as a doctor, hospital, clinic, lab or pharmacy. Your listing
+              goes live after review.
+            </p>
+            <a href="#register/provider" class="primary"
+              >Register a practice <span>→</span></a
+            >
+          </div>
+          <img src="/care.webp" alt="Doctor speaking with a patient" />
+        </div>
+      </section>
+    </main>
+    <main id="workspace" hidden></main>
+    <footer>
+      <b>Swastha</b><a href="#privacy">Privacy</a><a href="#terms">Terms</a
+      ><span>Evaluation build · Fictional data only</span>
+    </footer>
+    <a class="sos" href="#emergency">Emergency · 112</a>
+    <dialog id="modal"></dialog>
+    <div role="status" id="toast" hidden></div>
+    <script type="module" src="ui.js"></script>
+    <script type="module" src="scene.js"></script>
+  </body>
+</html>

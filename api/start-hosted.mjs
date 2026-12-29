@@ -30,6 +30,12 @@ try {
       await readFile(new URL("./migrations/001.sql", import.meta.url), "utf8"),
     );
   }
+  if (
+    !(await c.query("SELECT to_regclass('clinical.requests') AS t")).rows[0].t
+  )
+    await c.query(
+      await readFile(new URL("./migrations/002.sql", import.meta.url), "utf8"),
+    );
   await c.query("SELECT 1 FROM clinical.notes LIMIT 0");
 } finally {
   await c.end();

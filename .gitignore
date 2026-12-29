@@ -2,3 +2,4 @@ api/.local*
 api/node_modules/
 api/dist/
 .env*
+.tools/

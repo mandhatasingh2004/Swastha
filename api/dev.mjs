@@ -37,6 +37,10 @@ export async function local(test = false) {
       !(await c.query("select to_regclass('identity.accounts') as t")).rows[0].t
     )
       await c.query(readFileSync("migrations/001.sql", "utf8"));
+    if (
+      !(await c.query("select to_regclass('clinical.requests') as t")).rows[0].t
+    )
+      await c.query(readFileSync("migrations/002.sql", "utf8"));
   } finally {
     await c.end();
   }
@@ -45,10 +49,12 @@ export async function local(test = false) {
 if (process.env.NODE_ENV !== "test") {
   const server = await local();
   process.on("SIGINT", async () => {
+    await (await import("./dist/db.js")).db.end();
     await server.stop();
     process.exit();
   });
   process.on("SIGTERM", async () => {
+    await (await import("./dist/db.js")).db.end();
     await server.stop();
     process.exit();
   });

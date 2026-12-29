@@ -49,7 +49,9 @@ class Identity {
     const email = field(b.email, 254).toLowerCase(),
       kind = field(b.kind);
     if (
-      !["doctor", "hospital", "clinic", "patient"].includes(kind) ||
+      !["doctor", "hospital", "clinic", "lab", "pharmacy", "patient"].includes(
+        kind,
+      ) ||
       !/^\S+@\S+\.\S+$/.test(email) ||
       typeof b.password !== "string" ||
       b.password.length < 12 ||
@@ -151,7 +153,7 @@ class Identity {
       check(
         (
           await c.query(
-            "update identity.accounts set verified=true where id=$1 and not verified and kind in ('hospital','clinic','doctor') returning id",
+            "update identity.accounts set verified=true where id=$1 and not verified and kind in ('hospital','clinic','doctor','lab','pharmacy') returning id",
             [uuid(b.id)],
           )
         ).rowCount,

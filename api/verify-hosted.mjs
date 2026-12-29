@@ -35,7 +35,7 @@ try {
         (await (await fetch(root + "/api/ready")).json()).ready,
         true,
       );
-      assert.match(await (await fetch(root)).text(), /flutter_bootstrap/);
+      assert.match(await (await fetch(root)).text(), /Swastha/);
       const res = await fetch(root + "/api/" + (i ? "login" : "register"), {
         method: "POST",
         headers: {

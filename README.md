@@ -46,3 +46,6 @@ Apply api/migrations/001.sql to an empty database once with a migration owner. S
 
 ## Hosted evaluation build
 The root Dockerfile serves the checked-in Flutter Web release and the NestJS API on one origin. Refresh the tracked client/build/web after editing Flutter. On Railway attach a dedicated empty PostgreSQL database using DATABASE_URL, generate an HTTPS domain and set WEB_ORIGIN to its origin without a trailing slash if RAILWAY_PUBLIC_DOMAIN is unavailable. Keep LOCAL_HTTP unset. Startup initializes the schema once under an advisory lock. GET /api/ready checks database connectivity. Do not connect the local database. Use only synthetic test data. No hosted deployment is implied by this configuration.
+
+## Web portal update
+The root page is now the WebGL-enabled portal in portal/. The original Flutter Web client remains at /flutter.html. Both use the same API. Apply migrations/002.sql after 001.sql on externally managed databases. Local and hosted startup apply missing migrations automatically. The new web portal includes doctor-issued evaluation orders, patient routing, lab scheduling, text results, pharmacy fulfillment and practice-specific offline collections. These are evaluation workflows only. They do not implement real prescription signing, dispensing, payment processing or clinical review.

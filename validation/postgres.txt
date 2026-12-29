@@ -1,30 +1,19 @@
-npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
-
-added 124 packages in 5s
-npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
-
-> swastha-api@0.1.0 test
-> npm run build && node --test test.mjs
-
-npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
-
-> swastha-api@0.1.0 build
-> tsc
-
 ▶ Swastha PostgreSQL workflows
-  ✔ Registration, login and server identity (6420.935175ms)
-  ✔ Unverified providers hidden, only admin verifies (43.682894ms)
-  ✔ Membership and doctor availability across organisations (36.569342ms)
-  ✔ Concurrent booking yields one winner (37.299445ms)
-  ✔ Organisation and patient separation (37.015596ms)
-  ✔ Consent, clinical note, audit and revocation (61.012427ms)
-  ✔ Logout revokes session (10.190165ms)
-✔ Swastha PostgreSQL workflows (7856.034681ms)
-ℹ tests 8
+  ✔ Registration, login and server identity (9970.833855ms)
+  ✔ Unverified providers hidden, only admin verifies (42.920947ms)
+  ✔ Membership and doctor availability across organisations (37.625912ms)
+  ✔ Concurrent booking yields one winner (32.893087ms)
+  ✔ Organisation and patient separation (40.232716ms)
+  ✔ Consent, clinical note, audit and revocation (116.002107ms)
+  ✔ Receipts are isolated by ownership (77.496434ms)
+  ✔ Orders require consent and explicit patient routing (269.325115ms)
+  ✔ Logout revokes session (14.080861ms)
+✔ Swastha PostgreSQL workflows (12348.092539ms)
+ℹ tests 10
 ℹ suites 0
-ℹ pass 8
+ℹ pass 10
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 8024.204203
+ℹ duration_ms 12621.735412

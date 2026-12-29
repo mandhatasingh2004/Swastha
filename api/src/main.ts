@@ -1,3 +1,4 @@
+import { CareModule } from "./care.js";
 import "reflect-metadata";
 import { Module } from "@nestjs/common";
 import { NestFactory, APP_GUARD } from "@nestjs/core";
@@ -14,6 +15,7 @@ import { VisitsModule } from "./visits.js";
     IdentityModule,
     DirectoryModule,
     VisitsModule,
+    CareModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
@@ -22,6 +24,12 @@ export async function build() {
   const app = await NestFactory.create<
     import("@nestjs/platform-express").NestExpressApplication
   >(App, { logger: ["error"] });
+  app.useStaticAssets(resolve("../portal"));
+  app
+    .getHttpAdapter()
+    .get("/flutter.html", (_req: any, res: any) =>
+      res.sendFile(resolve("../client/build/web/index.html")),
+    );
   app.setGlobalPrefix("api");
   app.useBodyParser("json", { limit: "32kb" });
   app.use("/api", (req: any, res: any, next: any) => {
