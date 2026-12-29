@@ -17,14 +17,26 @@ motion.onclick = () => {
   setMotion();
 };
 setMotion();
-const renderer = new T.WebGLRenderer({
-  antialias: true,
-  alpha: true,
-  powerPreference: "low-power",
-});
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6));
+let renderer;
+try {
+  renderer = new T.WebGLRenderer({
+    antialias: true,
+    alpha: true,
+    powerPreference: "low-power",
+  });
+} catch {
+  const sheet = new Image();
+  sheet.onload = () => {
+    const el = document.createElement("div");
+    el.className = "sprite";
+    el.style.backgroundImage = "url(motion.webp)";
+    host.replaceChildren(el);
+  };
+  sheet.src = "motion.webp";
+}
+renderer?.setPixelRatio(Math.min(devicePixelRatio, 1.6));
 const resize = () =>
-  renderer.setSize(
+  renderer?.setSize(
     Math.max(host.clientWidth, 1),
     Math.max(host.clientWidth, 1),
     false,
@@ -114,6 +126,22 @@ function frame(now) {
     "translate3d(" + -p * 97 + "vw,0,0) skewY(" + -p * 8 + "deg)";
   host.style.transform =
     "translate3d(" + -p * 34 + "vw,0,0) scale(" + (1 + p * 2.55) + ")";
+  if (!renderer) {
+    const el = host.querySelector(".sprite");
+    if (el) {
+      const index =
+        (Math.round(t * 15 + angle * 10 + p * 54 + (paused ? 0 : x * 10)) +
+          640) %
+        64;
+      el.style.backgroundPosition =
+        ((index % 8) * 100) / 7 +
+        "% " +
+        (Math.floor(index / 8) * 100) / 7 +
+        "%";
+      el.style.transform = "rotate(" + (p * 280 + angle * 57.3) + "deg)";
+    }
+    return;
+  }
   renderer.render(scene, camera);
   if (!renderer.domElement.isConnected)
     host.replaceChildren(renderer.domElement);

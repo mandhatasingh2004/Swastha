@@ -881,3 +881,13 @@ dialog .row {
 #workspace .auth .grid {
   grid-template-columns: repeat(auto-fit, minmax(min(184px, 100%), 1fr));
 }
+#object img {
+  padding: 0;
+  animation: none;
+}
+#object .sprite {
+  height: 100%;
+  width: 100%;
+  background-size: 800% 800%;
+  background-repeat: no-repeat;
+}
