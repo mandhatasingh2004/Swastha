@@ -1056,3 +1056,57 @@ dialog .row {
     font-size: 13px;
   }
 }
+.welcome {
+  border-radius: 30px;
+  padding: clamp(22px, 4vw, 54px);
+  margin-bottom: 25px;
+  background:
+    radial-gradient(ellipse at top right, #246857, transparent 65%), #0c302b;
+  overflow-wrap: anywhere;
+}
+.welcome .secondary {
+  background: white;
+  color: #123630;
+}
+#workspace .welcome h2 {
+  font-size: clamp(34px, 5vw, 70px);
+  margin: 12px 0 24px;
+}
+.hub .role {
+  background: #151817;
+  padding: 25px;
+}
+.hub .role:hover {
+  background: #1c2f2b;
+}
+.hub small {
+  line-height: 1.5;
+  margin-top: 10px;
+}
+.bookingFilters {
+  margin: 24px 0;
+}
+.timeRow {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr auto;
+  align-items: center;
+  gap: 18px;
+  padding: 26px 0;
+  border-bottom: 1px solid var(--edge);
+}
+.timeRow > * {
+  overflow-wrap: anywhere;
+}
+#clinicalTeam {
+  scroll-margin-top: 100px;
+}
+@media (max-width: 780px) {
+  .timeRow {
+    grid-template-columns: 1fr;
+    gap: 13px;
+  }
+  .welcome .row a {
+    width: 100%;
+    text-align: center;
+  }
+}

@@ -24,7 +24,7 @@ const roles = {
   admin: ["Platform reviewer", "Review provider applications"],
 };
 const paths = [
-  ["Find a doctor", "Search by name, location or specialty", "find", 0],
+  ["Book appointment", "Search by doctor, location or specialty", "book", 0],
   [
     "Hospitals & clinics",
     "Check facilities and bed updates",
@@ -165,7 +165,8 @@ function header(page) {
   if (me?.kind === "doctor") items.push(["records", "Patient records"]);
   if (!me) items.push(["services", "Services"], ["join", "For providers"]);
   else if (me.verified) {
-    if (me.kind === "patient" || clinic()) items.push(["visits", "Visits"]);
+    if (me.kind === "patient" || clinic())
+      items.push(["visits", "Appointments"]);
     if (canOrder())
       items.push([
         "orders",
@@ -325,15 +326,7 @@ ${err}<button class="action">${reg ? "Create account" : "Sign in"} ↗</button><
             ? "account"
             : dest && me.kind === "patient"
               ? dest
-              : {
-                  doctor: "visits",
-                  hospital: "practice",
-                  clinic: "practice",
-                  admin: "review",
-                  lab: "orders",
-                  pharmacy: "orders",
-                  patient: "records",
-                }[me.kind],
+              : "dashboard",
         );
       });
 }
@@ -515,61 +508,242 @@ function bindListing(form) {
       await change("listing", b);
     });
 }
-function dashboard() {
-  const links = [];
-  const add = (path, title, detail) =>
-    links.push(link(path, title + " ↗<small>" + detail + "</small>", "role"));
-  if (me.kind === "patient") {
-    add(
-      "find",
-      "Find care",
-      "Nearby providers, directions, beds and appointments",
+function requestSlot(s, f) {
+  confirmAction(
+    "Request appointment",
+    s.name +
+      " at " +
+      f.name +
+      "\n" +
+      f.address +
+      ", " +
+      f.city +
+      "\n" +
+      date(s.starts) +
+      " · 30 minutes · ₹" +
+      s.fee +
+      "\nThe practice must confirm. Pay at the practice.",
+    () => change("book", { id: s.id }, "visits"),
+    "Request appointment",
+  );
+}
+function slotButton(s, f) {
+  return btn(
+    esc(
+      "Book · " +
+        s.name +
+        " · " +
+        s.specialty +
+        " · " +
+        date(s.starts) +
+        " · ₹" +
+        s.fee,
+    ),
+    () => requestSlot(s, f),
+  );
+}
+async function booking() {
+  const directory = await api("directory");
+  const facilities = new Map(directory.facilities.map((f) => [f.id, f]));
+  const available = directory.slots.filter((s) => facilities.has(s.facility));
+  const intro =
+    heading(
+      "Book appointment",
+      "Choose a doctor and a 30-minute slot. Times use your device time zone.",
+    ) +
+    '<div class="row">' +
+    link("visits", "My appointments", "secondary") +
+    link("find", "All providers", "secondary") +
+    "</div>";
+  if (!available.length)
+    return (
+      intro +
+      panel(
+        "No bookable times right now",
+        facilities.size
+          ? "Practices have no open appointment slots. Check provider contact details or try again later."
+          : "No approved providers have listed their practice here yet. Only verified practices appear.",
+        btn("Refresh availability", () => render()),
+      )
     );
-    add("records", "My records", "Reports, visit notes and receipts");
-    add("emergency", "Emergency", "India · Call 112");
-  }
-  if (me.kind === "patient" || clinic())
-    add(
-      "visits",
-      "Visits",
-      me.kind === "patient"
-        ? "Appointments and sharing"
-        : "Appointments and visit workflow",
-    );
-  if (canOrder())
-    add(
-      "orders",
-      me.kind === "patient" ? "Tests & medicines" : "Orders",
-      "Requests and status updates",
-    );
-  if (clinic())
-    add(
-      "practice",
-      "Practice",
-      "Team, slots and collections" +
-        (me.kind === "hospital" ? " · Update beds" : ""),
-    );
-  if (me.kind === "doctor") {
-    add("records", "Patient records", "Search shared visits by patient ID");
-    add("affiliations", "Join a practice", "Apply to hospitals and clinics");
-  }
-  if (me.facility)
-    add("listing", "Practice listing", "Photo, address, services and map pin");
-  if (me.kind === "admin")
-    add(
-      "review",
-      "Registration review",
-      "Check identities and decide applications",
-    );
-  add("profile", "My profile", "Private details and sign out");
+  const day = (s) => {
+    const d = new Date(s.starts);
+    return [
+      d.getFullYear(),
+      String(d.getMonth() + 1).padStart(2, "0"),
+      String(d.getDate()).padStart(2, "0"),
+    ].join("-");
+  };
   return (
-    heading(me.name, "Choose a service.") +
-    '<div class="grid">' +
-    links.join("") +
+    intro +
+    '<div class="formgrid bookingFilters"><label>Doctor, specialty, city or practice<input id="bookSearch" type="search" placeholder="Search available appointments"></label><label>Appointment date<select id="bookDate"><option value="">All available dates</option>' +
+    Array.from(new Set(available.map(day)))
+      .map(
+        (d) =>
+          '<option value="' +
+          d +
+          '">' +
+          esc(
+            new Date(d + "T12:00:00").toLocaleDateString("en-IN", {
+              weekday: "short",
+              day: "numeric",
+              month: "long",
+              year: "numeric",
+            }),
+          ) +
+          "</option>",
+      )
+      .join("") +
+    '</select></label></div><p id="matches" role="status"></p><div id="times">' +
+    available
+      .map((s) => {
+        const f = facilities.get(s.facility);
+        return (
+          '<article class="timeRow" data-day="' +
+          day(s) +
+          '"><div>' +
+          tag(s.specialty) +
+          "<h3>" +
+          esc(s.name) +
+          "</h3><small>" +
+          esc(f.name + " · " + f.city) +
+          "</small></div><div><b>" +
+          esc(date(s.starts)) +
+          "</b><small>30 min · ₹" +
+          esc(s.fee) +
+          "</small></div>" +
+          btn("Book appointment", () => requestSlot(s, f), "primary") +
+          "</article>"
+        );
+      })
+      .join("") +
     "</div>"
   );
 }
-
+function bindBooking() {
+  const filter = () => {
+    const date = $("#bookDate").value,
+      term = $("#bookSearch").value.toLowerCase().trim();
+    let found = 0;
+    for (const row of document.querySelectorAll(".timeRow")) {
+      row.hidden = !!(
+        (date && row.dataset.day !== date) ||
+        !row.textContent.toLowerCase().includes(term)
+      );
+      if (!row.hidden) found++;
+    }
+    $("#matches").textContent = found
+      ? found + " open times"
+      : "No matches. Change the date or search term.";
+  };
+  $("#bookDate").onchange = $("#bookSearch").oninput = filter;
+  filter();
+}
+function dashboard() {
+  const k = me.kind,
+    patient = k === "patient",
+    doctor = k === "doctor";
+  const cards = [];
+  const add = (path, title, detail) =>
+    cards.push(
+      link(path, "<b>" + title + " ↗</b><small>" + detail + "</small>", "role"),
+    );
+  const main = patient
+    ? ["book", "Book appointment"]
+    : clinic()
+      ? ["visits", "Appointments"]
+      : k === "admin"
+        ? ["review", "Review registrations"]
+        : k === "lab"
+          ? ["orders", "Lab bookings"]
+          : ["orders", "Medicine orders"];
+  const secondary = patient
+    ? ["visits", "My appointments"]
+    : clinic()
+      ? ["practice", "Manage schedule"]
+      : ["profile", "My profile"];
+  if (patient) {
+    add(
+      "find",
+      "Find care",
+      "Doctors, hospitals, clinics, nearby care and beds",
+    );
+    add("records", "My records", "Patient ID, PDFs, visit notes and receipts");
+    add("orders/lab", "Lab tests", "Choose a lab and check your results");
+    add(
+      "orders/pharmacy",
+      "Medicines",
+      "Send a doctor’s request to a pharmacy",
+    );
+    add("emergency", "Emergency", "Call 112 in India");
+  }
+  if (clinic()) {
+    add(
+      "visits/requested",
+      "Appointment requests",
+      "Review requests awaiting confirmation",
+    );
+    add(
+      "practice/team",
+      "Doctors & schedules",
+      "Team, departments and appointment slots",
+    );
+    add(
+      "practice",
+      "Collections" + (k === "hospital" ? " & beds" : ""),
+      "Offline receipts for your own practice" +
+        (k === "hospital" ? " and bed availability" : ""),
+    );
+  }
+  if (doctor) {
+    add("records", "Patient records", "Search shared records by patient ID");
+    add(
+      "affiliations",
+      "Join a hospital or clinic",
+      "Apply for a position with a practice",
+    );
+    add(
+      "orders",
+      "Tests & medicines",
+      "Track orders issued after consultations",
+    );
+  }
+  if (k === "lab")
+    add(
+      "orders",
+      "Lab appointments & reports",
+      "Accept requests, schedule tests and send results",
+    );
+  if (k === "pharmacy")
+    add("orders", "Pharmacy requests", "Review orders and update fulfilment");
+  if (me.facility)
+    add(
+      "listing",
+      "Practice listing",
+      "Photo, address, hours, services and map pin",
+    );
+  if (k === "admin")
+    add(
+      "review",
+      "Approval queue",
+      "Review patient and provider registrations",
+    );
+  add("profile", "My profile", "Private contact details and sign out");
+  return (
+    '<section class="welcome">' +
+    tag(roles[k][0]) +
+    "<h2>" +
+    esc(me.name) +
+    "</h2>" +
+    (patient ? "<p>Patient ID · " + esc(me.patient_code) + "</p>" : "") +
+    '<div class="row">' +
+    link(main[0], main[1], "primary") +
+    link(secondary[0], secondary[1], "secondary") +
+    '</div></section><div class="grid hub">' +
+    cards.join("") +
+    "</div>"
+  );
+}
 async function search(kind, version) {
   let position;
   function distance(f) {
@@ -675,42 +849,9 @@ async function search(kind, version) {
           const services = ["lab", "pharmacy"].includes(f.kind);
           let a = services
             ? link("orders", "View doctor requests", "secondary")
-            : times
-                .map((s) =>
-                  btn(
-                    esc(
-                      s.name +
-                        " · " +
-                        s.specialty +
-                        " · " +
-                        date(s.starts) +
-                        " · ₹" +
-                        s.fee,
-                    ),
-                    () => {
-                      if (!me) {
-                        next = "find";
-                        return go("login");
-                      }
-                      if (me.kind !== "patient")
-                        return notify("Book from a patient account.");
-                      confirmAction(
-                        "Request appointment",
-                        s.name +
-                          " at " +
-                          f.name +
-                          "\n" +
-                          date(s.starts) +
-                          " · 30 minutes · ₹" +
-                          s.fee +
-                          "\nPay at the practice after confirmation.",
-                        () => change("book", { id: s.id }, "visits"),
-                        "Request visit",
-                      );
-                    },
-                  ),
-                )
-                .join("");
+            : me.kind === "patient"
+              ? times.map((s) => slotButton(s, f)).join("")
+              : "";
           if (
             me?.kind === "doctor" &&
             me.verified &&
@@ -743,10 +884,11 @@ async function search(kind, version) {
   work.querySelectorAll("input").forEach((x) => (x.oninput = filter));
   filter();
 }
-async function workspace(page) {
+async function workspace(page, section) {
   const k = me.kind,
     doctor = k === "doctor",
     patient = k === "patient";
+  if (page === "book" && patient) return booking();
   if (page === "dashboard") return dashboard();
   if (page === "listing" && me.facility) return listingEditor();
   if (page === "records" && (doctor || patient)) {
@@ -1016,8 +1158,48 @@ async function workspace(page) {
   if (page === "visits" && (clinic() || patient)) {
     const list = await api("visits");
     return (
-      heading("Visits", "Appointments and visit notes · Local device time") +
+      heading(
+        "Appointments",
+        "Requests, confirmed times and consultation notes · Local device time",
+      ) +
+      '<div class="row">' +
+      (patient
+        ? link("book", "Book appointment", "primary")
+        : link("practice", "Manage schedule", "primary")) +
+      btn("Refresh", () => render(true)) +
+      "</div>" +
+      '<div class="tabs">' +
+      ["all", "requested", "confirmed", "completed", "cancelled", "declined"]
+        .map((x) =>
+          link(
+            "visits/" + x,
+            x[0].toUpperCase() +
+              x.slice(1) +
+              " (" +
+              list.filter((v) => x === "all" || v.status === x).length +
+              ")",
+            (section || "all") === x ? "primary" : "secondary",
+          ),
+        )
+        .join("") +
+      "</div>" +
       (list
+        .filter((v) => !section || section === "all" || v.status === section)
+        .sort((a, b) => {
+          const rank = {
+            requested: 0,
+            confirmed: 1,
+            completed: 2,
+            cancelled: 3,
+            declined: 3,
+          };
+          return (
+            rank[a.status] - rank[b.status] ||
+            (rank[a.status] < 2
+              ? new Date(a.starts) - new Date(b.starts)
+              : new Date(b.starts) - new Date(a.starts))
+          );
+        })
         .map((v) => {
           let buttons = "";
           const id = v.id;
@@ -1110,8 +1292,10 @@ async function workspace(page) {
         })
         .join("") ||
         panel(
-          "No visits yet",
-          "New requests and appointments appear here.",
+          section ? "No appointments in this view" : "No appointments yet",
+          section
+            ? "Select All to see other appointments."
+            : "New requests and appointments appear here.",
           patient
             ? link("find", "Find care", "primary")
             : link("practice", "Manage practice", "primary"),
@@ -1152,7 +1336,7 @@ async function workspace(page) {
           : "",
         own?.beds != null ? own.beds + " beds available" : "Collections",
       ) +
-      "<h3>Clinical team</h3>" +
+      '<h3 id="clinicalTeam">Clinical team</h3>' +
       (members
         .map((m) =>
           panel(
@@ -1245,13 +1429,30 @@ async function workspace(page) {
     );
   }
   if (page === "orders" && canOrder()) {
-    const list = await api("orders"),
+    const list = (await api("orders")).filter(
+        (q) => !section || q.kind === section,
+      ),
       providers = patient ? (await api("directory")).facilities : [];
     return (
       heading(
-        patient ? "Tests & medicines" : "Orders",
+        k === "lab"
+          ? "Lab bookings & reports"
+          : k === "pharmacy"
+            ? "Medicine orders"
+            : section === "lab"
+              ? "Lab tests"
+              : section === "pharmacy"
+                ? "Medicines"
+                : "Tests & medicines",
         "Text requests are not valid prescriptions or diagnostic reports.",
       ) +
+      (patient || doctor
+        ? '<div class="row">' +
+          link("orders", "All", "secondary") +
+          link("orders/lab", "Lab tests", "secondary") +
+          link("orders/pharmacy", "Medicines", "secondary") +
+          "</div>"
+        : "") +
       (list
         .map((q) => {
           const id = q.id;
@@ -1388,7 +1589,14 @@ async function render(keep = false) {
       return auth(page === "register", kind, page === "admin");
     }
     if (!me) {
-      next = ["find", "orders", "visits", "records", "emergency"].includes(page)
+      next = [
+        "book",
+        "find",
+        "orders",
+        "visits",
+        "records",
+        "emergency",
+      ].includes(page)
         ? page
         : "";
       return go("login");
@@ -1398,9 +1606,12 @@ async function render(keep = false) {
       (page === "affiliations" && me.kind === "doctor")
     )
       return await search(kind, v);
-    const html = await workspace(page);
+    const html = await workspace(page, kind);
     if (v !== epoch) return;
     work.innerHTML = html;
+    if (page === "practice" && kind === "team")
+      $("#clinicalTeam")?.scrollIntoView();
+    if ($("#bookSearch")) bindBooking();
     if ($("#listingForm")) bindListing($("#listingForm"));
     const form = $("#editProfile");
     if (form)
