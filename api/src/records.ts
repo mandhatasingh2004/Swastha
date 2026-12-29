@@ -1,3 +1,5 @@
+import { backend, readFileBody } from "./vault.js";
+import { ServiceUnavailableException } from "@nestjs/common";
 import {
   Body,
   Controller,
@@ -19,7 +21,7 @@ const accessible = `select v.id, v.starts,v.status,v.consent,p.patient_code,p.na
  left join clinical.notes n on n.visit=v.id left join scheduling.receipts b on b.visit=v.id
  where v.patient=$1 or (s.doctor=$1 and v.consent and v.status in ('confirmed','completed'))`;
 const files = `select u.id,u.visit,u.title,u.created,p.patient_code,p.name patient from clinical.files u join identity.accounts p on p.id=u.patient where u.patient=$1 or u.visit in(select id from allowed)`;
-const orders = `select q.id,q.visit,q.kind,q.state,q.created,q.details,q.result,q.scheduled,f.name destination,v.patient_code,v.patient,v.doctor from clinical.requests q join allowed v on v.id=q.visit left join directory.facilities f on f.id=q.provider`;
+const orders = `select q.id,q.visit,q.kind,q.state,q.created,q.amount,q.paid_at,q.details,q.result,q.scheduled,f.name destination,v.patient_code,v.patient,v.doctor from clinical.requests q join allowed v on v.id=q.visit left join directory.facilities f on f.id=q.provider`;
 async function viewer(r: any) {
   const a = await user(r);
   check(["patient", "doctor"].includes(a.kind));
@@ -138,8 +140,8 @@ class Records {
         throw new BadRequestException("File limit reached.");
       const id = (
         await c.query(
-          "insert into clinical.files(patient,visit,title,content) values($1,$2,$3,$4) returning id",
-          [a.id, visit, field(b.title), bytes],
+          "insert into clinical.files(patient,visit,title,content,backend) values($1,$2,$3,$4,$5) returning id",
+          [a.id, visit, field(b.title), bytes, backend],
         )
       ).rows[0].id;
       await log(c, a.id, "upload", id);
@@ -181,7 +183,14 @@ class Records {
     res.set("X-Content-Type-Options", "nosniff");
     res.set("Content-Security-Policy", "sandbox; default-src 'none'");
     res.type("application/pdf");
-    if (kind === "file") return new StreamableFile(row.content);
+    if (kind === "file") {
+      const data = row.content ?? (await readFileBody(id).catch(() => null));
+      if (!data)
+        throw new ServiceUnavailableException(
+          "Document storage temporarily unavailable.",
+        );
+      return new StreamableFile(data);
+    }
     const when = (t: any) =>
       new Date(t).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) +
       " IST";
@@ -196,9 +205,13 @@ class Records {
             row.scheduled && when(row.scheduled),
             row.details,
             row.result,
+            row.paid_at &&
+              "Receipt: INR " + row.amount + " paid on " + when(row.paid_at),
           ]
         : [
-            kind === "receipt" ? "Offline payment receipt" : "Visit record",
+            kind === "receipt"
+              ? "Consultation payment receipt"
+              : "Visit record",
             row.facility,
             "Doctor: " + row.doctor,
             when(row.starts),

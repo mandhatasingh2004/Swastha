@@ -1,5 +1,5 @@
 # Swastha | Care directory and visits
-Development release. Use only fictional information. This is a new project, independent of the earlier hosted site. No default accounts, seeded providers or revenue figures.
+Development release. Use only fictional information. Separate test accounts and providers are seeded once and expire after seven days.
 
 ## Local run
 Use Node 24 and npm on Linux x64 as a non-root user. Other platforms are untested. On Windows use WSL2 with the folder inside the Linux filesystem. The archive includes a Flutter Web build. Run from the extracted Swastha folder.
@@ -23,7 +23,7 @@ npm run reviewer -- reviewer@example.invalid
 ## Walkthrough
 1. Register a hospital and a doctor separately with fictional registration numbers, locations and passwords of at least 12 characters. Doctor registration creates a public practice address after approval. Each public email has one account type. Sign out between accounts or use separate browser profiles.
 2. Reviewer → Review. Check registration separately and approve the two listings. Approval is manual. No external registry is contacted.
-3. Doctor → Find care → Apply to join the hospital. Hospital → Practice → Approve membership. Refresh after switching between sessions.
+3. Doctor → Home → Join a hospital or clinic → Apply to join the hospital. Hospital → Practice → Approve membership. Refresh after switching between sessions.
 4. The hospital can update reported bed availability and publish a future half-hour appointment on the hour or half hour in India. A doctor can publish for their independent practice too. The same doctor cannot publish the same time twice. Prices are whole INR. Device-local time is displayed.
 5. Patient → Find care → search by specialty, name or city → choose slot → confirm request. Hospital or independent owner confirms or declines under Visits. Payment happens outside the app.
 6. Patient → Visits → Allow doctor access. After the appointment starts the assigned doctor can finalize a visit note. The patient can read it and revoke the doctor's future access. A note is not a prescription.
@@ -42,7 +42,7 @@ flutter build web --no-web-resources-cdn --no-wasm-dry-run
 Mobile builds require the platform toolchain. Point the app at a reachable HTTPS API origin without a trailing slash or /api suffix using `flutter run --dart-define=API_URL=https://your-host.example`. No signing or store provisioning is included. iOS needs macOS/Xcode. Browser requests use same-origin cookies. Mobile sessions reside in memory until restart or logout.
 
 ## External PostgreSQL
-Apply api/migrations/001.sql through 003.sql and then 005.sql in order to an empty database once with a migration owner. Supply DATABASE_URL and WEB_ORIGIN to the API and run npm run build followed by npm start in api/. Default binding is loopback on port 3000. Use TLS. LOCAL_HTTP=1 is for the local runner only. Use separate runtime database privileges and restrict administrative access before deployment. Review PROGRESS.md before any pilot.
+Apply api/migrations/001.sql through 003.sql and then 005.sql through 008.sql in order to an empty database once with a migration owner. Supply DATABASE_URL and WEB_ORIGIN to the API and run npm run build followed by npm start in api/. Default binding is loopback on port 3000. Use TLS. LOCAL_HTTP=1 is for the local runner only. Use separate runtime database privileges and restrict administrative access before deployment. Review PROGRESS.md before any pilot.
 
 ## Hosted evaluation build
 The root Dockerfile serves the checked-in Flutter Web release and the NestJS API on one origin. Refresh the tracked client/build/web after editing Flutter. On Railway attach a dedicated empty PostgreSQL database using DATABASE_URL, generate an HTTPS domain and set WEB_ORIGIN to its origin without a trailing slash if RAILWAY_PUBLIC_DOMAIN is unavailable. Keep LOCAL_HTTP unset. Startup initializes the schema once under an advisory lock. GET /api/ready checks database connectivity. Do not connect the local database. Use only synthetic test data. No hosted deployment is implied by this configuration.
@@ -71,3 +71,9 @@ Teams appear on hospital and clinic cards even when no appointment is open. Doct
 
 ## Appointment workflow
 Sign in at /#login to open the role dashboard. Patients can book from /#book or Find care. Practices must approve a doctor and publish an available slot before it appears. Independent doctors can publish under their own practice. Use /#visits to confirm or decline requests as the practice owner. Assigned doctors can view confirmed appointments and complete consultations after the start time with patient sharing enabled. Lab and pharmacy requests are issued from completed visits. Payment collection is recorded offline. Production and test accounts see separate directories.
+
+
+## Hospital staff and collections
+Use Hospital or Clinic → Staff → Invite staff. Share the code privately with the intended staff member, who opens /#staff-join while signed out. The platform administrator reviews the application at /#review. An invited doctor belongs to the organization. A lab or pharmacy gets a separate listing under the hospital. A hospital head sees read-only totals under Finance.
+
+PLATFORM_COMMISSION_BPS defaults to zero. Set a rate only once the commercial agreement is in place. RAZORPAY_MERCHANTS_JSON is a server-only JSON object keyed by facility UUID, with an id and secret entry per merchant. Configure secrets in deployment settings only. Never commit them or share them in chat. Without merchant configuration only offline receipt recording is available. Use gateway test credentials for supervised integration testing before accepting actual payments. See ARCHITECTURE.md for required operational checks.

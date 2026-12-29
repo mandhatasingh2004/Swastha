@@ -1,10 +1,10 @@
-# Readiness
+# Release checks
 
-Web update: lab and pharmacy registration, text orders and offline collections are available in the web portal. The remaining notes below describe the original Flutter client.
-Implemented in this release: NestJS, Flutter client, PostgreSQL, email/password accounts, expiring sessions, manual provider approval, independent practices, doctor affiliation, city and specialty search, bed count, appointments, limited clinical notes and audit entries. No simulated payments or provider inventory. The empty directory is intentional.
+See ARCHITECTURE.md for permissions, data flow and operational limitations. Use the root web portal for current features. Run npm test and node verify-hosted.mjs in api/. Automated tests use isolated PostgreSQL and synthetic fixtures. They do not contact a live merchant.
 
-Partial: identity has no email ownership check, OTP, password recovery or MFA. Manual review has no document upload, denial or suspension workflow. A doctor registration is unique only by normalized registration string. No cross-registry identity reconciliation. No multi-branch staffing. One fixed 30-minute grid, no leave calendar or removal of published times. No push updates. Search only covers the first 500 facilities and 1000 upcoming slots. No GPS. Notes have no correction workflow. Draft privacy and terms require professional review. Emergency is dialler-only.
-
-Missing: signed prescriptions, lab, pharmacy, uploads, online payments, ledgers and payouts, AI, verified emergency dispatch, video, caregiver, localization, patient export and retention controls. No live hosting, Redis, object store, queues, failover, monitoring, backup restore drill, production security or load review. API role filtering is enforced in application queries. PostgreSQL row-level policies are not implemented. Throttling is process-local. Do not process real health information.
-
-Next: add verified identity, recovery and MFA, branch-specific memberships and staff lifecycle, purpose-scoped consent history and independent access reviews before expanding clinical workflows.
+Outstanding before real use:
+- Independent provider registry checks, verified email delivery, account recovery, legal review, grievance contact and retention enforcement.
+- Clinician signatures, certified lab imports, pharmacy inventory and regulated dispensing workflows.
+- Real merchant onboarding, gateway reconciliation and refunds, commission settlement, and accounting review.
+- Native device testing and signed iOS/Android builds. Flutter source has partial coverage. The checked-in older Flutter Web build does not reflect current source.
+- Failover, load testing, monitoring, backup recovery exercises, access review and file scanning.

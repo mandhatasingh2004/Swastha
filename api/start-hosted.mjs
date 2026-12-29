@@ -52,7 +52,30 @@ try {
   await c.query(
     await readFile(new URL("./migrations/007.sql", import.meta.url), "utf8"),
   );
+  await c.query(
+    await readFile(new URL("./migrations/008.sql", import.meta.url), "utf8"),
+  );
   await c.query("SELECT 1 FROM clinical.notes LIMIT 0");
+  if (!env.FILES_DATABASE_URL) {
+    try {
+      const url = new URL(env.DATABASE_URL);
+      const name =
+        "swastha_files_" +
+        (await c.query("select substr(md5(current_database()),1,16) as suffix"))
+          .rows[0].suffix;
+      if (
+        !(await c.query("select 1 from pg_database where datname=$1", [name]))
+          .rowCount
+      )
+        await c.query('CREATE DATABASE "' + name + '"');
+      url.pathname = "/" + name;
+      env.FILES_DATABASE_URL = url.toString();
+    } catch {
+      console.warn(
+        "Separate document database unavailable, keeping uploads in core storage.",
+      );
+    }
+  }
 } finally {
   await c.end();
 }

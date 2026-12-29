@@ -21,6 +21,7 @@ const roles = {
   clinic: ["Clinic", "Doctors and appointments"],
   lab: ["Diagnostic lab", "Test requests and reports"],
   pharmacy: ["Pharmacy", "Review medicine requests"],
+  head: ["Hospital head", "Read-only operations and revenue"],
   admin: ["Platform reviewer", "Review provider applications"],
 };
 const paths = [
@@ -158,6 +159,9 @@ const canOrder = () =>
   ["patient", "doctor", "lab", "pharmacy"].includes(me?.kind);
 function header(page) {
   let items = me ? [["dashboard", "Home"]] : [];
+  if (orgAdmin()) items.push(["staff", "Staff"]);
+  if (me?.kind === "head" || me?.kind === "admin")
+    items.push(["finance", "Finance"]);
   if (me?.facility) items.push(["listing", "Listing"]);
   $(".sos").hidden = !me || me.kind !== "patient";
   if (me?.kind === "patient")
@@ -279,13 +283,16 @@ function auth(reg, kind, admin = false) {
   work.innerHTML = `<div class="auth"><aside>${heading(reg ? (pick ? "Join Swastha." : roles[kind][0] + " registration") : admin ? "Administrator sign in" : "Welcome back.", reg ? (pick ? "Choose the account that fits your work or care." : "Access starts after an independent identity check. " + (kind === "patient" ? "You control who can read your notes." : "We review provider details before publishing your listing.")) : "Sign in with your registered email. Your account opens the right workspace automatically.")}<img src="care.webp" alt=""></aside><div class="card">${
     pick
       ? `<h3>Choose your role</h3><div class="grid">${Object.entries(roles)
-          .filter(([k]) => k !== "admin" && (!provider || k !== "patient"))
+          .filter(
+            ([k]) =>
+              !["admin", "head"].includes(k) && (!provider || k !== "patient"),
+          )
           .map(([k, [n, d]]) =>
             link("register/" + k, n + " ↗<small>" + d + "</small>", "role"),
           )
           .join(
             "",
-          )}</div><p>Hospital and clinic doctors register as doctors, then apply to join a verified practice.</p>`
+          )}</div><p>Already invited? <a class="textbtn" href="#staff-join">Activate staff account ↗</a> Independent doctors can apply after approval.</p>`
       : `
 <form id="auth"><h3>${reg ? "Your details" : "Sign in"}</h3>
 ${reg ? link("register", "← Change role", "textbtn") + input("name", ["patient", "doctor"].includes(kind) ? "Full name" : "Facility name", "text", 'maxlength="100" autocomplete="name"') : ""}
@@ -294,7 +301,7 @@ ${input("email", "Email", "email", 'autocomplete="username" maxlength="254"')}${
 ${reg ? "<small>Use at least 12 characters.</small>" + input("repeat", "Confirm password", "password", 'autocomplete="new-password"') + '<label><input type="checkbox" required> I agree to the <a target="_blank" class="textbtn" href="#terms">terms</a> and have read the <a target="_blank" class="textbtn" href="#privacy">privacy notice</a>.</label>' : ""}
 ${err}<button class="action">${reg ? "Create account" : "Sign in"} ↗</button></form>`
   }
-<br>${admin ? "" : reg ? link("login", "Already registered? Sign in", "textbtn") : link("register", "New here? Create account", "textbtn")}</div></div>`;
+<br>${admin ? "" : reg ? link("login", "Already registered? Sign in", "textbtn") : link("register", "New here? Create account", "textbtn") + "<br>" + link("staff-join", "Activate staff invitation", "textbtn")}</div></div>`;
   if (!pick)
     $("#auth").onsubmit = (e) =>
       submitForm(e, async (b) => {
@@ -639,6 +646,235 @@ function bindBooking() {
   $("#bookDate").onchange = $("#bookSearch").oninput = filter;
   filter();
 }
+const orgAdmin = () => ["hospital", "clinic"].includes(me?.kind);
+const financial = () =>
+  me && me.kind !== "patient" && !(me.kind === "doctor" && me.parent);
+function activation() {
+  if (me) return go("dashboard");
+  work.innerHTML =
+    heading(
+      "Activate staff account",
+      "Your employer supplies your email and a single-use invitation. Set your own password here.",
+    ) +
+    '<form class="card" id="staffJoin">' +
+    input("email", "Invited email", "email") +
+    input(
+      "invite",
+      "Private invitation code",
+      "password",
+      'autocomplete="off"',
+    ) +
+    input("name", "Your full name") +
+    input(
+      "registration",
+      "Professional registration, facility licence or staff ID",
+    ) +
+    '<label>Specialty · required for doctors<input name="specialty"></label>' +
+    input(
+      "password",
+      "New password · 12 characters minimum",
+      "password",
+      'minlength="12" autocomplete="new-password"',
+    ) +
+    '<label><input type="checkbox" required name="accept"> I accept the <a target="_blank" href="#terms">terms</a> and <a target="_blank" href="#privacy">privacy notice</a>.</label>' +
+    err +
+    '<button class="action">Submit for verification</button></form>';
+  $("#staffJoin").onsubmit = (e) =>
+    submitForm(e, async (b) => {
+      await api("staff/activate", { ...b, accept: b.accept === "on" });
+      work.innerHTML =
+        heading(
+          "Submitted for review",
+          "Your login will work after independent verification.",
+        ) + link("login", "Sign in", "primary");
+    });
+}
+async function staffPage() {
+  const team = await api("staff");
+  function invite() {
+    const form =
+      '<label>Access<select name="kind"><option value="doctor">Doctor</option>' +
+      (me.kind === "hospital"
+        ? '<option value="lab">Hospital laboratory</option><option value="pharmacy">Hospital pharmacy</option><option value="head">Hospital head · read only</option>'
+        : "") +
+      "</select></label>" +
+      input("email", "New staff email", "email") +
+      '<label>Department · required for doctors<input name="department"></label>';
+    modal(
+      "Invite staff",
+      form,
+      async (b) => {
+        const result = await api("staff", { ...b, action: "invite" });
+        await render(true);
+        const out = $("#issuedCode");
+        if (out) {
+          out.hidden = false;
+          out.querySelector("code").textContent = result.invite;
+          out.scrollIntoView({ block: "center" });
+        }
+      },
+      "Create invite",
+    );
+  }
+  return (
+    heading(
+      "Staff access",
+      "Each invite is valid for 48 hours. Staff set their own password and require platform approval.",
+    ) +
+    btn("Invite staff", invite, "primary") +
+    '<article class="card" id="issuedCode" hidden><h3>Share privately</h3><p>Send the invitation code and setup address only to the intended staff member. The code will disappear when you leave this page.</p><code style="overflow-wrap:anywhere;user-select:all"></code><p>' +
+    esc(location.origin + "/#staff-join") +
+    "</p></article>" +
+    team
+      .map((t) =>
+        panel(
+          t.name || t.email,
+          [
+            t.name ? t.email : "",
+            roles[t.kind][0],
+            t.department,
+            t.status === "Invited" ? "Expires " + date(t.expires) : "",
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          ["Invited", "Active", "Under review"].includes(t.status)
+            ? btn("Revoke access", () =>
+                confirmAction(
+                  "Revoke staff access?",
+                  t.email +
+                    " will lose access immediately. Review outstanding visits and orders first.",
+                  () => change("staff", { id: t.id, action: "revoke" }),
+                ),
+              )
+            : "",
+          t.status,
+        ),
+      )
+      .join("")
+  );
+}
+async function finance() {
+  const { rows, rate } = await api("finance");
+  const gross = rows.reduce((n, x) => n + Number(x.gross), 0),
+    fees = rows.reduce((n, x) => n + Number(x.commission), 0) / 100;
+  const money = (v) =>
+    Number(v).toLocaleString("en-IN", { style: "currency", currency: "INR" });
+  return (
+    heading(
+      me.kind === "admin" ? "Platform revenue" : "Collections",
+      "Recorded receipts · Commission is accrued, not settled. Current rate " +
+        rate / 100 +
+        "%.",
+    ) +
+    '<div class="recordID"><div>Gross collected<strong>' +
+    money(gross) +
+    "</strong></div><div>Platform commission<strong>" +
+    money(fees) +
+    "</strong></div><div>Provider net<strong>" +
+    money(gross - fees) +
+    "</strong></div></div>" +
+    (rows
+      .map((x) =>
+        panel(
+          x.name,
+          [
+            x.address + ", " + x.city,
+            x.departments,
+            x.hours,
+            x.contact,
+            x.roster,
+            x.beds != null ? x.beds + " available beds" : "",
+            ["hospital", "clinic"].includes(x.kind)
+              ? x.doctors + " doctors · " + x.confirmed + " confirmed visits"
+              : "",
+            x.receipts +
+              " receipts · " +
+              money(x.gross) +
+              " gross · " +
+              money(x.commission / 100) +
+              " commission",
+          ]
+            .filter(Boolean)
+            .join("\n"),
+          "",
+          roles[x.kind][0],
+        ),
+      )
+      .join("") || panel("No approved practices yet"))
+  );
+}
+async function checkout(id) {
+  const state = await api("checkout", { id });
+  if (state.paid) {
+    await render(true);
+    notify("Payment recorded");
+    return;
+  }
+  dialog.innerHTML =
+    "<h3>Payment status</h3><p>" +
+    esc(state.state) +
+    "</p>" +
+    (state.url
+      ? '<a class="primary" href="' +
+        esc(state.url) +
+        '" target="_blank" rel="noopener noreferrer">Continue to Razorpay ↗</a><p>After paying, come back and check payment status.</p>'
+      : "") +
+    '<button class="secondary" data-close>Close</button>';
+  dialog.showModal();
+}
+
+function bindGuide() {
+  const form = $("#guide");
+  form.onsubmit = (e) =>
+    submitForm(e, async (b) => {
+      const rows = await api("guide", b);
+      if (!form.isConnected) return;
+      $("#suggestions").innerHTML =
+        rows
+          .map((x) => link(x.page, esc(x.label) + " ↗", "secondary"))
+          .join("") ||
+        "<p>Try a service name such as appointments or reports.</p>";
+    });
+}
+function emergencyPanel() {
+  const show = () =>
+    locate(({ latitude, longitude, accuracy }) => {
+      const box = $("#accidentPosition");
+      if (!box) return;
+      const url =
+        "https://www.google.com/maps/search/?api=1&query=" +
+        latitude +
+        "," +
+        longitude;
+      box.innerHTML =
+        "<p>Approximate location · within " +
+        Math.round(accuracy) +
+        ' m</p><input aria-label="Map link" readonly value="' +
+        esc(url) +
+        '"><div class="row">' +
+        btn("Copy location", async () => {
+          await navigator.clipboard.writeText(url);
+          notify("Location copied");
+        }) +
+        (navigator.share
+          ? btn("Share location", () =>
+              navigator.share({ text: "My approximate location", url }),
+            )
+          : "") +
+        "</div>";
+    });
+  return (
+    heading(
+      "Emergency & accident",
+      "In India, call 112 for emergency help. Calling opens your dialler. Swastha does not dispatch an ambulance.",
+    ) +
+    '<div class="row"><a class="action" href="tel:112">Call 112</a>' +
+    link("find/hospital", "Find hospitals", "secondary") +
+    btn("Show my location", show) +
+    '</div><article class="card" id="accidentPosition">Your location stays on this device until you choose to share it.</article><div id="contactCard"></div>'
+  );
+}
+
 function dashboard() {
   const k = me.kind,
     patient = k === "patient",
@@ -648,19 +884,22 @@ function dashboard() {
     cards.push(
       link(path, "<b>" + title + " ↗</b><small>" + detail + "</small>", "role"),
     );
-  const main = patient
-    ? ["book", "Book appointment"]
-    : clinic()
-      ? ["visits", "Appointments"]
-      : k === "admin"
-        ? ["review", "Review registrations"]
-        : k === "lab"
-          ? ["orders", "Lab bookings"]
-          : ["orders", "Medicine orders"];
+  const main =
+    k === "head"
+      ? ["finance", "Hospital overview"]
+      : patient
+        ? ["book", "Book appointment"]
+        : clinic()
+          ? ["visits", "Appointments"]
+          : k === "admin"
+            ? ["review", "Review registrations"]
+            : k === "lab"
+              ? ["orders", "Lab bookings"]
+              : ["orders", "Medicine orders"];
   const secondary = patient
     ? ["visits", "My appointments"]
     : clinic()
-      ? ["practice", "Manage schedule"]
+      ? ["practice", me.parent ? "My practice" : "Manage schedule"]
       : ["profile", "My profile"];
   if (patient) {
     add(
@@ -677,7 +916,7 @@ function dashboard() {
     );
     add("emergency", "Emergency", "Call 112 in India");
   }
-  if (clinic()) {
+  if (clinic() && !(doctor && me.parent)) {
     add(
       "visits/requested",
       "Appointment requests",
@@ -697,11 +936,12 @@ function dashboard() {
   }
   if (doctor) {
     add("records", "Patient records", "Search shared records by patient ID");
-    add(
-      "affiliations",
-      "Join a hospital or clinic",
-      "Apply for a position with a practice",
-    );
+    if (!me.parent)
+      add(
+        "affiliations",
+        "Join a hospital or clinic",
+        "Apply for a position with a practice",
+      );
     add(
       "orders",
       "Tests & medicines",
@@ -728,10 +968,14 @@ function dashboard() {
       "Approval queue",
       "Review patient and provider registrations",
     );
+  if (orgAdmin())
+    add("staff", "Staff access", "Invite team members and manage access");
+  if (financial())
+    add("finance", "Revenue & receipts", "Collections and commission");
   add("profile", "My profile", "Private contact details and sign out");
   return (
     '<section class="welcome">' +
-    tag(roles[k][0]) +
+    tag((me.parent && k !== "head" ? "Staff · " : "") + roles[k][0]) +
     "<h2>" +
     esc(me.name) +
     "</h2>" +
@@ -739,7 +983,9 @@ function dashboard() {
     '<div class="row">' +
     link(main[0], main[1], "primary") +
     link(secondary[0], secondary[1], "secondary") +
-    '</div></section><div class="grid hub">' +
+    '<\/div></section><form class="card" id="guide"><label>Service finder · AI navigation<input name="query" type="search" required maxlength="160" placeholder="Try “appointment book” or “reports”"></label><small>Use service names only. No medical details. Suggestions run on Swastha and never diagnose or submit an action.</small>' +
+    err +
+    '<div class="row"><button class="action">Find a service</button><div class="row" id="suggestions" aria-live="polite"></div></div></form><div class="grid hub">' +
     cards.join("") +
     "</div>"
   );
@@ -889,6 +1135,8 @@ async function workspace(page, section) {
     doctor = k === "doctor",
     patient = k === "patient";
   if (page === "book" && patient) return booking();
+  if (page === "staff" && orgAdmin()) return staffPage();
+  if (page === "finance" && financial()) return finance();
   if (page === "dashboard") return dashboard();
   if (page === "listing" && me.facility) return listingEditor();
   if (page === "records" && (doctor || patient)) {
@@ -1127,6 +1375,7 @@ async function workspace(page, section) {
             [
               a.email,
               a.patient_code,
+              a.employer,
               a.registration,
               a.specialty,
               a.address,
@@ -1260,7 +1509,15 @@ async function workspace(page, section) {
                         ),
                     ),
                 );
-            if (v.ownPractice && !v.paid)
+            if (
+              !v.paid &&
+              v.online &&
+              (patient || (v.ownPractice && v.checkout))
+            )
+              buttons += btn(v.checkout ? "Check payment" : "Pay online", () =>
+                checkout(id),
+              );
+            if (v.ownPractice && !v.paid && !v.checkout)
               buttons += btn("Record payment", () =>
                 confirmAction(
                   "Confirm offline payment",
@@ -1281,7 +1538,7 @@ async function workspace(page, section) {
               (patient ? " · " + v.address + ", " + v.city : "") +
               " · ₹" +
               v.fee +
-              (v.paid ? " · Paid offline" : "") +
+              (v.paid ? " · Paid " + v.method : "") +
               (!patient ? "\nDoctor · " + v.doctor : "") +
               (doctor && v.status === "confirmed" && !v.consent
                 ? "\nAwaiting patient consent"
@@ -1308,6 +1565,23 @@ async function workspace(page, section) {
       api("directory"),
       api("revenue"),
     ]);
+    if (me.parent && doctor)
+      return (
+        heading(
+          "Assigned practices",
+          "Your practice manages appointment slots and fees.",
+        ) +
+        members
+          .map((m) =>
+            panel(
+              m.name,
+              [m.department, m.specialty].filter(Boolean).join(" · "),
+              link("visits", "Appointments", "primary"),
+              m.active ? "Active" : "Pending",
+            ),
+          )
+          .join("")
+      );
     const own = d.facilities.find((f) => f.id === me.facility);
     return (
       heading("Practice", me.name) +
@@ -1418,7 +1692,7 @@ async function workspace(page, section) {
           "No applications yet",
           "Verified doctors can apply from Home → Join a practice.",
         )) +
-      (doctor
+      (doctor && !me.parent
         ? link("affiliations", "Apply to a practice ↗", "secondary")
         : "") +
       "<h3>Open slots</h3>" +
@@ -1512,6 +1786,26 @@ async function workspace(page, section) {
                 (b) => change("order", { id, action: "complete", ...b }),
               ),
             );
+          if (q.state === "complete" && q.kind === k && !q.paid_at)
+            a += btn("Record payment", () =>
+              modal(
+                "Payment received",
+                input(
+                  "amount",
+                  "Amount received in ₹",
+                  "number",
+                  'min="1" max="1000000" step="1"',
+                ),
+                (b) =>
+                  change("order", { id, action: "receipt", amount: +b.amount }),
+                "Confirm receipt",
+              ),
+            );
+          if (patient)
+            a +=
+              '<a class="secondary" download href="/api/records/order/' +
+              esc(id) +
+              '">Download PDF</a>';
           return panel(
             q.kind === "lab" ? "Lab test" : "Medicine request",
             [
@@ -1520,6 +1814,7 @@ async function workspace(page, section) {
               q.destination,
               q.scheduled ? date(q.scheduled) : "",
               q.result,
+              q.paid_at ? "Paid ₹" + q.amount + " · " + date(q.paid_at) : "",
             ]
               .filter(Boolean)
               .join("\n"),
@@ -1545,11 +1840,11 @@ async function workspace(page, section) {
 const publicText = {
   privacy: [
     "Privacy notice · draft",
-    "Use sample information during testing. Swastha stores optional private profile details, uploaded PDFs, account details, visit requests, sharing choices, clinical text and activity logs. Practice photos, addresses, map pins and public contact details appear in the directory. Nearby sorting uses your location on this device. Directions open Google Maps with the destination. Your assigned doctor needs your permission to access your note. A chosen lab or pharmacy receives your name and the relevant order. Contact the operator for deletion requests. Retention and grievance procedures are under review.",
+    "Use sample information during testing. Swastha stores optional private profile details, uploaded PDFs, account details, visit requests, sharing choices, clinical text and activity logs. Practice photos, addresses, map pins and public contact details appear in the directory. Nearby sorting uses your location on this device. Directions open Google Maps with the destination. Your assigned doctor needs your permission to access your note. A chosen lab or pharmacy receives your name and the relevant order. The service finder processes short navigation requests on our server. Avoid entering health data. Hospital administrators manage staff accounts. Hospital heads see operational and collection totals. A configured payment gateway receives the amount and a transaction reference. Downloaded files and records already sent to a provider are outside your sharing toggle. Contact the operator for access, correction and deletion requests. Retention periods and the grievance contact must be confirmed before clinical use.",
   ],
   terms: [
     "Terms · draft",
-    "Use sample information during testing. Do not use it for treatment or dispensing. Providers approve requests and collect payment separately. No ambulance is dispatched.",
+    "Use sample information during testing. Do not use it for treatment or dispensing. Practices set fees and must confirm bookings. Pay only the displayed amount to your chosen provider. Online checkout depends on provider configuration. Ask the practice about cancellation and refund terms before paying. Only licensed providers may enter clinical instructions. Generated documents are unsigned. Protect your login, keep staff invitations private and use only authorized records. The service finder provides navigation only. No ambulance is dispatched.",
   ],
   emergency: [
     "Emergency assistance",
@@ -1574,6 +1869,21 @@ async function render(keep = false) {
   }
   work.innerHTML = "<p>Loading…</p>";
   try {
+    if (me && page === "emergency") {
+      work.innerHTML = emergencyPanel();
+      if (me.kind === "patient") {
+        const contact = await api("profile").catch(() => null);
+        if (v === epoch && contact?.emergency_phone)
+          $("#contactCard").innerHTML = panel(
+            "Emergency contact",
+            contact.emergency_name,
+            '<a class="secondary" href="tel:' +
+              esc(contact.emergency_phone) +
+              '">Call contact</a>',
+          );
+      }
+      return;
+    }
     if (Object.hasOwn(publicText, page) && (me || page !== "emergency")) {
       work.innerHTML =
         heading(...publicText[page]) +
@@ -1583,6 +1893,7 @@ async function render(keep = false) {
       return;
     }
 
+    if (page === "staff-join") return activation();
     if (page === "owner-setup") return ownerSetup();
     if (["login", "register", "admin"].includes(page)) {
       if (me) return go("account");
@@ -1611,6 +1922,7 @@ async function render(keep = false) {
     work.innerHTML = html;
     if (page === "practice" && kind === "team")
       $("#clinicalTeam")?.scrollIntoView();
+    if ($("#guide")) bindGuide();
     if ($("#bookSearch")) bindBooking();
     if ($("#listingForm")) bindListing($("#listingForm"));
     const form = $("#editProfile");

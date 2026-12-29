@@ -108,6 +108,151 @@ class _HomeState extends State<Home> {
     }
   }
 
+  List orders = [], totals = [];
+  bool get handlesOrders =>
+      ['patient', 'doctor', 'lab', 'pharmacy'].contains(role);
+  bool get financeAccess =>
+      approved &&
+      role != 'patient' &&
+      !(role == 'doctor' && me?['parent'] != null);
+
+  Future<void> openPortal(String route) async {
+    const site = String.fromEnvironment(
+      'API_URL',
+      defaultValue: 'https://swastha-web-production.up.railway.app',
+    );
+    await launchUrl(
+      Uri.parse('$site/#$route'),
+      mode: LaunchMode.externalApplication,
+    );
+  }
+
+  Future<void> serviceGuide() async {
+    final text = await ask('Service name only · no medical details');
+    if (text == null || text.trim().isEmpty) return;
+    await run(() async {
+      final choices = await widget.api.call('guide', {'query': text}) as List;
+      if (!mounted) return;
+      if (choices.isEmpty) {
+        banner('Try appointments, orders or reports.');
+        return;
+      }
+      final choice = choices.first;
+      final dest = <String, String>{
+        'book': 'Find care',
+        'find': 'Find care',
+        'visits': 'Visits',
+        'orders': 'Orders',
+        'practice': 'Practice',
+        'review': 'Review',
+        'finance': 'Finance',
+      }[choice['page']];
+      if (await confirm('Service finder', 'Open ${choice["label"]}?')) {
+        if (dest != null) {
+          go(dest);
+        } else {
+          await openPortal(choice['page']);
+        }
+      }
+    });
+  }
+
+  List<Widget> orderQueue() => [
+    label('Tests and medicines', 26),
+    gap,
+    if (orders.isEmpty) const Text('No assigned requests yet.'),
+    for (final q in orders)
+      panel(
+        '${q["kind"]} · ${q["state"]}',
+        [
+          q['patient'],
+          q['patient_code'],
+          q['details'],
+          q['destination'],
+          if (q['scheduled'] != null) date(q['scheduled']),
+          q['result'],
+          if (q['paid_at'] != null) 'Paid ₹${q["amount"]}',
+        ].whereType<String>().join('\n'),
+        [
+          if (role == 'patient' && ['issued', 'declined'].contains(q['state']))
+            for (final f in facilities.where((f) => f['kind'] == q['kind']))
+              btn('Send to ${f["name"]}', () async {
+                if (await confirm(
+                  'Share request?',
+                  'Send your name and instructions to ${f["name"]}?',
+                )) {
+                  await change('order', {
+                    'action': 'send',
+                    'id': q['id'],
+                    'provider': f['id'],
+                  });
+                }
+              }),
+          if (role == q['kind'] && q['state'] == 'requested') ...[
+            btn('Accept', () async {
+              String? scheduled;
+              if (role == 'lab') {
+                final now = DateTime.now();
+                final day = await showDatePicker(
+                  context: context,
+                  firstDate: now,
+                  lastDate: now.add(const Duration(days: 365)),
+                );
+                if (day == null || !mounted) return;
+                final time = await showTimePicker(
+                  context: context,
+                  initialTime: const TimeOfDay(hour: 10, minute: 0),
+                  helpText: 'Choose :00 or :30',
+                );
+                if (time == null) return;
+                scheduled = DateTime(
+                  day.year,
+                  day.month,
+                  day.day,
+                  time.hour,
+                  time.minute,
+                ).toUtc().toIso8601String();
+              }
+              await change('order', {
+                'id': q['id'],
+                'action': 'accepted',
+                'scheduled': scheduled,
+              });
+            }),
+            btn(
+              'Decline',
+              () => change('order', {'id': q['id'], 'action': 'declined'}),
+            ),
+          ],
+          if (role == q['kind'] && q['state'] == 'accepted')
+            btn('Complete', () async {
+              final result = await ask('Result or fulfilment note');
+              if (result != null)
+                await change('order', {
+                  'id': q['id'],
+                  'action': 'complete',
+                  'result': result,
+                });
+            }),
+          if (role == q['kind'] &&
+              q['state'] == 'complete' &&
+              q['paid_at'] == null)
+            btn('Record payment', () async {
+              final amount = await ask(
+                'Amount received in rupees',
+                number: true,
+              );
+              if (amount != null)
+                await change('order', {
+                  'id': q['id'],
+                  'action': 'receipt',
+                  'amount': int.tryParse(amount),
+                });
+            }),
+        ],
+      ),
+  ];
+
   Future<void> load() async {
     final call = widget.api.call;
     me = null;
@@ -115,18 +260,24 @@ class _HomeState extends State<Home> {
     visits = [];
     reviews = [];
     me = await call('me');
-    final dir = await call('directory');
-    facilities = dir['facilities'];
-    slots = dir['slots'];
-    if (approved) {
-      if (role == 'admin') {
-        reviews = await call('review');
-      } else {
-        visits = await call('visits');
-      }
-      if (provider) team = await call('team');
+    facilities = [];
+    slots = [];
+    orders = [];
+    totals = [];
+    if (!approved) {
+      page = 'Discover';
+      return;
     }
-    if (me == null) page = 'Discover';
+    if (provider || role == 'patient') {
+      final dir = await call('directory');
+      facilities = dir['facilities'];
+      slots = dir['slots'];
+      visits = await call('visits');
+    }
+    if (provider) team = await call('team');
+    if (role == 'admin') reviews = await call('review');
+    if (handlesOrders) orders = await call('orders');
+    if (financeAccess) totals = (await call('finance'))['rows'];
   }
 
   Future<void> refresh() => run(load);
@@ -186,8 +337,9 @@ class _HomeState extends State<Home> {
               decoration: InputDecoration(labelText: name),
               obscureText: k == 'password',
               autocorrect: false,
-              validator: (s) =>
-                  s == null || s.trim().isEmpty ? 'Required' : null,
+              validator: (s) => k != 'code' && (s == null || s.trim().isEmpty)
+                  ? 'Required'
+                  : null,
               onSaved: (s) => data[k] = s,
             ),
           );
@@ -205,16 +357,26 @@ class _HomeState extends State<Home> {
                         DropdownButtonFormField<String>(
                           isExpanded: true,
                           initialValue: data['kind'],
-                          items: ['patient', 'doctor', 'hospital', 'clinic']
-                              .map(
-                                (v) => DropdownMenuItem(
-                                  value: v,
-                                  child: Text(
-                                    v == 'doctor' ? 'Doctor' : v.toUpperCase(),
-                                  ),
-                                ),
-                              )
-                              .toList(),
+                          items:
+                              [
+                                    'patient',
+                                    'doctor',
+                                    'hospital',
+                                    'clinic',
+                                    'lab',
+                                    'pharmacy',
+                                  ]
+                                  .map(
+                                    (v) => DropdownMenuItem(
+                                      value: v,
+                                      child: Text(
+                                        v == 'doctor'
+                                            ? 'Doctor'
+                                            : v.toUpperCase(),
+                                      ),
+                                    ),
+                                  )
+                                  .toList(),
                           onChanged: (v) => update(() => data['kind'] = v),
                         ),
                         gap,
@@ -241,6 +403,8 @@ class _HomeState extends State<Home> {
                         'password',
                         join ? 'Password · 12+ characters' : 'Password',
                       ),
+                      if (!join)
+                        field('code', 'Admin authenticator code (admin only)'),
                       if (message.isNotEmpty)
                         Text(
                           message,
@@ -280,11 +444,20 @@ class _HomeState extends State<Home> {
                         try {
                           if (join) {
                             await widget.api.call('register', data);
-                            join = false;
+                            if (c.mounted) {
+                              update(() {
+                                join = false;
+                                saving = false;
+                                message =
+                                    'Submitted for identity review. Sign in after approval.';
+                              });
+                            }
+                            return;
                           }
                           await widget.api.call('login', {
                             'email': data['email'],
                             'password': data['password'],
+                            'code': data['code'],
                           });
                           if (c.mounted) Navigator.pop(c, true);
                         } catch (e) {
@@ -311,6 +484,10 @@ class _HomeState extends State<Home> {
         go(
           role == 'admin'
               ? 'Review'
+              : role == 'head'
+              ? 'Finance'
+              : role == 'lab' || role == 'pharmacy'
+              ? 'Orders'
               : provider
               ? 'Practice'
               : 'Discover',
@@ -359,6 +536,10 @@ class _HomeState extends State<Home> {
   Widget btn(String title, VoidCallback fn) =>
       FilledButton.tonal(onPressed: fn, child: Text(title));
   void find(String s) {
+    if (!approved) {
+      auth();
+      return;
+    }
     search.text = s;
     setState(() {
       query = s;
@@ -523,24 +704,38 @@ class _HomeState extends State<Home> {
           f['name'],
           '${f["specialty"] ?? f["kind"]}  ·  ${f["address"]}, ${f["city"]}${f["beds"] == null ? "" : "\n${f['beds']} beds reported available · ${date(f['updated'])}"}${times.isEmpty ? "\nNo open appointments" : ""}',
           [
-            for (final s in times)
-              btn('${s["name"]}  ·  ${s["specialty"]}\n${date(s["starts"])}  ·  ₹${s["fee"]}', () async {
-                if (me == null) await auth();
-                if (!mounted || me == null) return;
-                if (role != 'patient') {
-                  banner('A patient account is required.');
-                  return;
-                }
-                if (await confirm(
-                  'Request a visit?',
-                  '${s["name"]} at ${f["name"]}\n${date(s["starts"])} · 30 min · ₹${s["fee"]}\nPay at the practice. Confirmation is pending until accepted.',
-                )) {
-                  await change('book', {'id': s['id']}, 'Visits');
-                }
-              }),
+            btn(
+              'Directions',
+              () => launchUrl(
+                Uri.https('www.google.com', '/maps/dir/', {
+                  'api': '1',
+                  'destination': '${f["address"]}, ${f["city"]}',
+                }),
+              ),
+            ),
+            if (role == 'patient')
+              for (final s in times)
+                btn(
+                  '${s["name"]}  ·  ${s["specialty"]}\n${date(s["starts"])}  ·  ₹${s["fee"]}',
+                  () async {
+                    if (me == null) await auth();
+                    if (!mounted || me == null) return;
+                    if (role != 'patient') {
+                      banner('A patient account is required.');
+                      return;
+                    }
+                    if (await confirm(
+                      'Request a visit?',
+                      '${s["name"]} at ${f["name"]}\n${date(s["starts"])} · 30 min · ₹${s["fee"]}\nPay at the practice. Confirmation is pending until accepted.',
+                    )) {
+                      await change('book', {'id': s['id']}, 'Visits');
+                    }
+                  },
+                ),
             if (role == 'doctor' &&
                 approved &&
-                f['kind'] != 'doctor' &&
+                me?['parent'] == null &&
+                ['clinic', 'hospital'].contains(f['kind']) &&
                 !team.any((m) => m['id'] == f['id']))
               btn(
                 'Apply to join',
@@ -770,6 +965,22 @@ class _HomeState extends State<Home> {
                 else
                   const Text('Waiting for patient consent'),
               if (state == 'completed' &&
+                  role == 'doctor' &&
+                  v['consent'] == true)
+                for (final kind in ['lab', 'pharmacy'])
+                  btn('Request $kind', () async {
+                    final details = await ask(
+                      'Instructions · unsigned request',
+                    );
+                    if (details != null)
+                      await change('order', {
+                        'id': v['id'],
+                        'action': 'issue',
+                        'kind': kind,
+                        'details': details,
+                      }, 'Orders');
+                  }),
+              if (state == 'completed' &&
                   (role == 'patient' ||
                       role == 'doctor' && v['consent'] == true))
                 btn(
@@ -792,9 +1003,11 @@ class _HomeState extends State<Home> {
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 880;
     final nav = [
-      'Discover',
-      'Find care',
-      if (approved && role != 'admin') 'Visits',
+      if (!approved || role == 'patient') 'Discover',
+      if (role == 'patient') 'Find care',
+      if (approved && (provider || role == 'patient')) 'Visits',
+      if (handlesOrders) 'Orders',
+      if (financeAccess) 'Finance',
       if (provider) 'Practice',
       if (role == 'admin') 'Review',
     ];
@@ -875,7 +1088,40 @@ class _HomeState extends State<Home> {
                           'Your practice is private. Refresh after approval.',
                           [],
                         ),
-                      if (page == 'Discover')
+                      if (approved)
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            btn('Service finder', serviceGuide),
+                            if (role == 'patient')
+                              btn(
+                                'Emergency 112',
+                                () => launchUrl(Uri.parse('tel:112')),
+                              ),
+                            if (role == 'patient' || role == 'doctor')
+                              btn(
+                                'Records on web',
+                                () => openPortal('records'),
+                              ),
+                            if (role == 'hospital' || role == 'clinic')
+                              btn(
+                                'Manage staff on web',
+                                () => openPortal('staff'),
+                              ),
+                            if (role == 'doctor' && me?['parent'] == null)
+                              btn('Join practice', () => go('Find care')),
+                          ],
+                        ),
+                      if (page == 'Orders' && handlesOrders)
+                        ...orderQueue()
+                      else if (page == 'Finance' && financeAccess) ...[
+                        for (final f in totals)
+                          panel(
+                            f['name'],
+                            'Gross ₹${f["gross"]} · Commission ₹${num.parse(f["commission"].toString()) / 100} · ${f["receipts"]} receipts',
+                            [],
+                          ),
+                      ] else if (page == 'Discover')
                         ...discover(wide)
                       else if (page == 'Find care')
                         ...results()
@@ -891,14 +1137,18 @@ class _HomeState extends State<Home> {
                         for (final r in reviews)
                           panel(
                             r['name'],
-                            '${r["kind"]} · ${r["registration"]}\n${r["address"]}, ${r["city"]}',
+                            '${r["email"]} · ${r["kind"]} · ${r["registration"]}\n${r["address"]}, ${r["city"]}',
                             [
                               btn('Approve listing', () async {
                                 if (await confirm(
                                   'Approve provider?',
-                                  'Confirm you independently verified the licence, identity and practice address.',
+                                  'Confirm you verified identity, email ownership, and the applicable licence and address.',
                                 )) {
-                                  await change('verify', {'id': r['id']});
+                                  await change('verify', {
+                                    'id': r['id'],
+                                    'decision': 'approve',
+                                    'checked': true,
+                                  });
                                 }
                               }),
                             ],

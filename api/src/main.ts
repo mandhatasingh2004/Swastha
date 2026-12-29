@@ -1,3 +1,5 @@
+import { Guide } from "./guide.js";
+import { Billing } from "./billing.js";
 import { RecordsModule } from "./records.js";
 import { CareModule } from "./care.js";
 import "reflect-metadata";
@@ -21,6 +23,7 @@ import { VisitsModule } from "./visits.js";
     CareModule,
     RecordsModule,
   ],
+  controllers: [Billing, Guide],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 class App {}

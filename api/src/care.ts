@@ -1,3 +1,4 @@
+import { rate } from "./billing.js";
 import {
   Body,
   Controller,
@@ -70,14 +71,26 @@ class Care {
           check(
             (
               await c.query(
-                "update clinical.requests q set state='requested',provider=f.id from directory.facilities f join identity.accounts o on f.owner_id=o.id where q.id=$1 and f.id=$2 and o.kind=q.kind and o.verified and o.sandbox=(select sandbox from identity.accounts where id=(select patient from scheduling.visits where id=q.visit))",
+                "update clinical.requests q set state='requested',provider=f.id from directory.facilities f join identity.accounts o on f.owner_id=o.id where q.id=$1 and f.id=$2 and o.kind=q.kind and o.verified and not o.disabled and o.sandbox=(select sandbox from identity.accounts where id=(select patient from scheduling.visits where id=q.visit))",
                 [id, uuid(b.provider)],
               )
             ).rowCount,
           );
         } else {
           check(a.facility === q.provider && a.kind === q.kind);
-          if (b.action === "complete") {
+          if (b.action === "receipt") {
+            check(
+              q.state === "complete" &&
+                !q.paid_at &&
+                Number.isInteger(b.amount) &&
+                b.amount > 0 &&
+                b.amount <= 1000000,
+            );
+            await c.query(
+              "update clinical.requests set paid_at=now(),amount=$1,commission_paise=$2 where id=$3",
+              [b.amount, Math.round((b.amount * rate()) / 100), id],
+            );
+          } else if (b.action === "complete") {
             check(q.state === "accepted");
             if (q.kind === "lab" && q.scheduled > new Date())
               throw new BadRequestException(
@@ -121,8 +134,24 @@ class Care {
       check(
         (
           await c.query(
-            "insert into scheduling.receipts(visit,recorded_by) select v.id,$1 from scheduling.visits v join scheduling.slots s on s.id=v.slot join directory.facilities f on f.id=s.facility where v.id=$2 and f.owner_id=$1 and v.status='completed'",
-            [a.id, id],
+            "select v.id from scheduling.visits v join scheduling.slots s on s.id=v.slot where v.id=$1 and s.facility=$2 for update of v",
+            [id, a.facility],
+          )
+        ).rowCount,
+      );
+      check(
+        !(
+          await c.query(
+            "select 1 from scheduling.checkout where visit=$1 and state not in ('expired','cancelled')",
+            [id],
+          )
+        ).rowCount,
+      );
+      check(
+        (
+          await c.query(
+            "insert into scheduling.receipts(visit,recorded_by,commission_paise) select v.id,$1,round(s.fee::numeric*$3/100) from scheduling.visits v join scheduling.slots s on s.id=v.slot join directory.facilities f on f.id=s.facility where v.id=$2 and f.owner_id=$1 and v.status='completed'",
+            [a.id, id, rate()],
           )
         ).rowCount,
       );

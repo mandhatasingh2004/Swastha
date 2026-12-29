@@ -1,3 +1,4 @@
+import { online } from "./billing.js";
 import {
   Body,
   Controller,
@@ -33,15 +34,18 @@ class Visits {
   }
   @Get("visits") async visits(@Req() r: any) {
     const a = await user(r);
-    check(a.verified && a.kind !== "admin");
+    check(
+      a.verified &&
+        ["doctor", "patient", "hospital", "clinic"].includes(a.kind),
+    );
     return (
       await db.query(
-        `select (f.owner_id=$1) as "ownPractice",v.id,v.status,v.starts,s.fee,exists(select 1 from scheduling.receipts where visit=v.id) paid,p.patient_code,p.name patient,d.name doctor,f.name facility,f.address,f.city,f.lat,f.lng,case when v.patient=$1 or s.doctor=$1 then v.consent end consent` +
+        `select (f.owner_id=$1) as "ownPractice",v.id,v.status,v.starts,s.fee,s.facility facility_id,(select method from scheduling.receipts where visit=v.id) method,exists(select 1 from scheduling.checkout where visit=v.id and state not in ('expired','cancelled')) checkout,exists(select 1 from scheduling.receipts where visit=v.id) paid,p.patient_code,p.name patient,d.name doctor,f.name facility,f.address,f.city,f.lat,f.lng,case when v.patient=$1 or s.doctor=$1 then v.consent end consent` +
           joins +
           `join identity.accounts p on p.id=v.patient join identity.accounts d on d.id=s.doctor where v.patient=$1 or s.doctor=$1 or f.owner_id=$1 order by v.starts desc`,
         [a.id],
       )
-    ).rows;
+    ).rows.map((x) => ({ ...x, online: !a.sandbox && online(x.facility_id) }));
   }
   @Post("visit") async visit(@Req() r: any, @Body() b: any) {
     const a = await user(r);

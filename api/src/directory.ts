@@ -1,3 +1,4 @@
+import { storageStatus } from "./vault.js";
 import sharp from "sharp";
 import { Res, Param, StreamableFile, NotFoundException } from "@nestjs/common";
 import {
@@ -11,7 +12,7 @@ import {
 } from "@nestjs/common";
 import { db, field, tx, check, log, uuid } from "./db.js";
 import { user } from "./identity.js";
-export const available = `from scheduling.slots s join directory.facilities f on f.id=s.facility join identity.accounts o on o.id=f.owner_id join identity.accounts d on d.id=s.doctor join directory.memberships m on m.facility=s.facility and m.doctor=s.doctor where o.verified and d.verified and m.active and s.starts>now() and not exists(select 1 from scheduling.visits v where v.slot=s.id and v.status not in ('cancelled','declined'))`;
+export const available = `from scheduling.slots s join directory.facilities f on f.id=s.facility join identity.accounts o on o.id=f.owner_id join identity.accounts d on d.id=s.doctor join directory.memberships m on m.facility=s.facility and m.doctor=s.doctor where o.verified and not o.disabled and d.verified and not d.disabled and m.active and s.starts>now() and not exists(select 1 from scheduling.visits v where v.slot=s.id and v.status not in ('cancelled','declined'))`;
 @Controller()
 class Directory {
   @Get("listing") async listing(@Req() r: any) {
@@ -115,7 +116,7 @@ class Directory {
 
   @Get("ready") async ready() {
     await db.query("SELECT 1 FROM scheduling.visits LIMIT 0");
-    return { ready: true };
+    return { ready: true, documents: storageStatus() };
   }
   @Get("directory") async directory(@Req() r: any) {
     const a = await user(r);
@@ -125,7 +126,7 @@ class Directory {
     const facilities = (
       await db.query(
         `select f.id,f.name,f.city,f.address,f.beds,f.updated,f.photo is not null pictured,f.hours,f.about,f.departments,f.contact,f.lat,f.lng,
- (select coalesce(json_agg(json_build_object('name',d.name,'specialty',d.specialty,'department',m.department,'photo',case when df.photo is not null then df.id end) order by d.name),'[]') from directory.memberships m join identity.accounts d on d.id=m.doctor join directory.facilities df on df.owner_id=d.id where m.facility=f.id and m.active and d.verified and not d.disabled and d.sandbox=o.sandbox and d.id<>o.id) as doctors,o.kind,o.specialty from directory.facilities f join identity.accounts o on f.owner_id=o.id where o.verified and not o.disabled and o.sandbox=$1 and ($2::uuid is null or f.owner_id=$2) order by f.name limit 500`,
+ (select coalesce(json_agg(json_build_object('name',d.name,'specialty',d.specialty,'department',m.department,'photo',case when df.photo is not null then df.id end) order by d.name),'[]') from directory.memberships m join identity.accounts d on d.id=m.doctor join directory.facilities df on df.owner_id=d.id where m.facility=f.id and m.active and d.verified and not d.disabled and d.sandbox=o.sandbox and d.id<>o.id) as doctors,o.kind,o.specialty from directory.facilities f join identity.accounts o on f.owner_id=o.id where o.verified and not o.disabled and not exists(select 1 from identity.staff z where z.account=o.id and z.kind='doctor') and o.sandbox=$1 and ($2::uuid is null or f.owner_id=$2) order by f.name limit 500`,
         [a.sandbox, ownerOnly ? a.id : null],
       )
     ).rows;
@@ -144,7 +145,7 @@ class Directory {
     check(a.verified && ["clinic", "doctor", "hospital"].includes(a.kind));
     return (
       await db.query(
-        `select f.id,f.name,d.id doctor,d.name clinician,d.specialty,m.department,m.active from directory.memberships m join directory.facilities f on m.facility=f.id join identity.accounts d on d.id=m.doctor join identity.accounts o on o.id=f.owner_id where (d.id=$1 or f.owner_id=$1) and d.verified and o.verified`,
+        `select f.id,f.name,d.id doctor,d.name clinician,d.specialty,m.department,m.active from directory.memberships m join directory.facilities f on m.facility=f.id join identity.accounts d on d.id=m.doctor join identity.accounts o on o.id=f.owner_id where (d.id=$1 or f.owner_id=$1) and d.verified and not d.disabled and o.verified and not o.disabled`,
         [a.id],
       )
     ).rows;
@@ -156,7 +157,7 @@ class Directory {
     return tx(async (c) => {
       switch (b.action) {
         case "apply":
-          check(a.kind === "doctor");
+          check(a.kind === "doctor" && !a.parent);
           check(
             (
               await c.query(
@@ -229,7 +230,7 @@ class Directory {
           check(
             (
               await c.query(
-                `insert into scheduling.slots(facility,doctor,starts,fee) select m.facility,m.doctor,$1,$2 from directory.memberships m join directory.facilities f on f.id=m.facility where m.facility=$3 and m.doctor=$4 and m.active and f.owner_id=$5`,
+                `insert into scheduling.slots(facility,doctor,starts,fee) select m.facility,m.doctor,$1,$2 from directory.memberships m join directory.facilities f on f.id=m.facility where m.facility=$3 and m.doctor=$4 and m.active and f.owner_id=$5 and exists(select 1 from identity.accounts d where d.id=m.doctor and d.verified and not d.disabled)`,
                 [new Date(t), b.fee, id, uuid(b.doctor), a.id],
               )
             ).rowCount,

@@ -1110,3 +1110,25 @@ dialog .row {
     text-align: center;
   }
 }
+#guide .row {
+  flex-wrap: wrap;
+}
+#guide .action {
+  min-height: 44px;
+}
+#issuedCode {
+  border-color: var(--lime);
+}
+#issuedCode code {
+  color: var(--lime);
+  font-size: 1.1rem;
+}
+@media (min-width: 901px) and (max-width: 1120px) {
+  nav {
+    font-size: 12px;
+    gap: 10px;
+  }
+  header {
+    padding-inline: 18px;
+  }
+}

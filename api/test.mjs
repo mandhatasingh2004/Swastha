@@ -7,8 +7,13 @@ process.env.NODE_ENV = "test";
 const { local } = await import("./dev.mjs");
 test("Swastha PostgreSQL workflows", async (t) => {
   const pg = await local(true);
+  const files = new URL(process.env.DATABASE_URL);
+  files.pathname = "/files_test";
+  process.env.FILES_DATABASE_URL = files.toString();
   const { build } = await import("./dist/main.js");
   const { db } = await import("./dist/db.js");
+  await db.query("create database files_test");
+  const { moveFiles, closeVault } = await import("./dist/vault.js");
   const app = await build();
   try {
     await app.listen(0, "127.0.0.1");
@@ -374,6 +379,15 @@ test("Swastha PostgreSQL workflows", async (t) => {
         visit: v,
         data: bytes.toString("base64"),
       });
+      await moveFiles();
+      assert.equal(
+        (
+          await db.query("select backend from clinical.files where id=$1", [
+            u.id,
+          ])
+        ).rows[0].backend,
+        "vault",
+      );
       for (const role of [other, "ha", "doc", "lab", "admin"])
         assert.equal((await pdf(role, "file/" + u.id)).status, 403);
       await call(owner, "visit", { id: v, action: "share" });
@@ -389,12 +403,158 @@ test("Swastha PostgreSQL workflows", async (t) => {
         400,
       );
     });
+    await t.test(
+      "Hospital staff, review, isolated work queues and read-only finance",
+      async () => {
+        const req = {
+          action: "invite",
+          kind: "head",
+          email: "director@example.org",
+        };
+        await call("hb", "staff", req, 403);
+        await call("pa", "staff", req, 403);
+        for (const kind of ["head", "lab", "pharmacy", "doctor"]) {
+          const email = kind + "-staff@example.org",
+            password = "test-only-secret";
+          const { invite } = await call("ha", "staff", {
+            ...req,
+            email,
+            kind,
+            department: "Cardiology",
+          });
+          const data = {
+            invite,
+            email,
+            password,
+            name: "Test " + kind,
+            registration: "TEST-" + kind,
+            specialty: "Cardiology",
+            accept: true,
+          };
+          await call("guest", "staff/activate", data);
+          await call("guest", "staff/activate", data, 400);
+          await call("guest", "login", { email, password }, 401);
+          const row = (await call("admin", "review")).find(
+            (x) => x.email === email,
+          );
+          assert.equal(row.employer, "ha");
+          await call("admin", "verify", {
+            id: row.id,
+            decision: "approve",
+            checked: true,
+          });
+          await call("unit" + kind, "login", { email, password });
+          assert.equal((await call("unit" + kind, "me")).parent, f.ha);
+        }
+        const finance = await call("unithead", "finance");
+        assert.equal(finance.rows.length, 3);
+        assert.ok(finance.rows.every((x) => x.id !== f.hb));
+        await call("unithead", "visits", undefined, 403);
+        await call("unithead", "staff", req, 403);
+        await call("unithead", "orders", undefined, 403);
+        await call("unitdoctor", "finance", undefined, 403);
+        assert.deepEqual(await call("unitlab", "orders"), []);
+        await call(owner, "visit", { id: v, action: "share" });
+        const issue = await call("doc", "order", {
+          action: "issue",
+          kind: "pharmacy",
+          id: v,
+          details: "Sample",
+        });
+        const provider = (await call("unitpharmacy", "me")).facility;
+        await call(owner, "order", { id: issue.id, action: "send", provider });
+        await call("shop", "order", { id: issue.id, action: "accepted" }, 403);
+        await call("unitpharmacy", "order", {
+          id: issue.id,
+          action: "accepted",
+        });
+        await call("unitpharmacy", "order", {
+          id: issue.id,
+          action: "complete",
+          result: "Sample",
+        });
+        process.env.PLATFORM_COMMISSION_BPS = "250";
+        await call("unitpharmacy", "order", {
+          id: issue.id,
+          action: "receipt",
+          amount: 100,
+        });
+        delete process.env.PLATFORM_COMMISSION_BPS;
+        const unit = (await call("unithead", "finance")).rows.find(
+          (x) => x.id === provider,
+        );
+        assert.equal(Number(unit.commission), 250);
+        assert.equal(Number(unit.gross), 100);
+        const staff = (await call("ha", "staff")).find(
+          (x) => x.kind === "head",
+        );
+        await call("ha", "staff", { id: staff.id, action: "revoke" });
+        await call("unithead", "finance", undefined, 401);
+        await call("pa", "finance", undefined, 403);
+        assert.ok((await call("admin", "finance")).rows.length > 3);
+      },
+    );
+    await t.test("Service suggestions respect roles", async () => {
+      assert.equal(
+        (await call("pa", "guide", { query: "appointment book" }))[0].page,
+        "book",
+      );
+      assert.deepEqual(await call("pa", "guide", { query: "revenue" }), []);
+      assert.equal(
+        (await call("ha", "guide", { query: "revenue" }))[0].page,
+        "finance",
+      );
+    });
+    await t.test(
+      "Checkout reads the gateway amount and blocks offline duplication",
+      async () => {
+        const id = (
+          await db.query(
+            "with slot as (insert into scheduling.slots(facility,doctor,starts,fee) values($1,$2,'2024-02-01T10:00:00Z',700) returning *) insert into scheduling.visits(patient,slot,starts,status) select $3,id,starts,'completed' from slot returning id",
+            [f.ha, ids.doc, ids[owner]],
+          )
+        ).rows[0].id;
+        await call(other, "checkout", { id }, 403);
+        await call(owner, "checkout", { id }, 400);
+        const actual = globalThis.fetch;
+        process.env.RAZORPAY_MERCHANTS_JSON = JSON.stringify({
+          [f.ha]: { id: "test-only", secret: "test-only" },
+        });
+        let paid = 1;
+        globalThis.fetch = async (url, opts) => {
+          if (!String(url).startsWith("https://api.razorpay.com/"))
+            return actual(url, opts);
+          return Response.json({
+            amount: 70000,
+            amount_paid: paid,
+            currency: "INR",
+            reference_id: id,
+            id: "plink_sample",
+            short_url: "https://rzp.io/sample",
+            status: opts.method === "POST" ? "created" : "paid",
+          });
+        };
+        try {
+          assert.equal((await call(owner, "checkout", { id })).paid, false);
+          await call("ha", "receipt", { id }, 403);
+          await call(owner, "checkout", { id }, 403);
+          paid = 70000;
+          assert.equal((await call(owner, "checkout", { id })).paid, true);
+          assert.equal((await call(owner, "checkout", { id })).paid, true);
+          assert.equal((await call("ha", "revenue")).collected, "1200");
+        } finally {
+          globalThis.fetch = actual;
+          delete process.env.RAZORPAY_MERCHANTS_JSON;
+        }
+      },
+    );
     await t.test("Logout revokes session", async () => {
       await call(owner, "logout", {});
       await call(owner, "me", undefined, 401);
     });
   } finally {
     await app.close();
+    await closeVault();
     await db.end();
     await pg.stop();
   }

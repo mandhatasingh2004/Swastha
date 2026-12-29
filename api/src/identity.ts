@@ -38,7 +38,7 @@ const options = {
 export async function user(req: any) {
   const a = (
     await db.query(
-      "select a.id,a.name,a.kind,a.verified,a.specialty,a.patient_code,a.sandbox,(select id from directory.facilities where owner_id=a.id) facility from identity.accounts a join identity.sessions s on s.account=a.id where digest=$1 and expires>now() and not a.disabled and a.verified and (not a.sandbox or a.created>now()-interval '7 days')",
+      "select a.id,a.name,a.kind,a.verified,a.specialty,a.patient_code,a.sandbox,(select facility from identity.staff where account=a.id and not revoked) parent,(select id from directory.facilities where owner_id=a.id) facility from identity.accounts a join identity.sessions s on s.account=a.id where digest=$1 and expires>now() and not a.disabled and a.verified and (not a.sandbox or a.created>now()-interval '7 days')",
       [digest(token(req))],
     )
   ).rows[0];
@@ -47,6 +47,154 @@ export async function user(req: any) {
 }
 @Controller()
 class Identity {
+  @Get("staff") async staff(@Req() r: any) {
+    const a = await user(r);
+    check(["hospital", "clinic"].includes(a.kind));
+    return (
+      await db.query(
+        `select t.id,t.kind,t.email,t.department,t.expires,a.name,
+ case when t.revoked then 'Revoked' when a.disabled then 'Declined' when a.verified then 'Active' when t.account is not null then 'Under review' when now()>t.expires then 'Expired' else 'Invited' end status
+ from identity.staff t left join identity.accounts a on a.id=t.account where t.facility=$1 order by t.created desc`,
+        [a.facility],
+      )
+    ).rows;
+  }
+  @Post("staff") async invite(@Req() r: any, @Body() b: any) {
+    const a = await user(r);
+    check(["hospital", "clinic"].includes(a.kind));
+    return tx(async (c) => {
+      if (b.action === "revoke") {
+        const row = (
+          await c.query(
+            "update identity.staff set revoked=true,digest=null where facility=$1 and id=$2 and not revoked returning account,kind",
+            [a.facility, uuid(b.id)],
+          )
+        ).rows[0];
+        check(row);
+        if (row.account) {
+          await c.query(
+            "update identity.accounts set disabled=true where id=$1",
+            [row.account],
+          );
+          await c.query("delete from identity.sessions where account=$1", [
+            row.account,
+          ]);
+          if (row.kind === "doctor")
+            await c.query(
+              "update directory.memberships set active=false where doctor=$1 and facility=$2",
+              [row.account, a.facility],
+            );
+        }
+        await log(c, a.id, "staff_revoke", b.id);
+        return { ok: true };
+      }
+      check(
+        b.action === "invite" &&
+          (b.kind === "doctor" ||
+            (a.kind === "hospital" &&
+              ["lab", "pharmacy", "head"].includes(b.kind))),
+      );
+      const email = field(b.email, 254).toLowerCase();
+      if (
+        !/^\S+@\S+\.\S+$/.test(email) ||
+        email.endsWith("@demo.swastha.invalid")
+      )
+        throw new BadRequestException("Enter a valid email.");
+      if (
+        (
+          await c.query("select id from identity.accounts where email=$1", [
+            email,
+          ])
+        ).rowCount
+      )
+        throw new BadRequestException(
+          "Use a new staff email. Existing doctors can apply from their dashboard.",
+        );
+      const invite = randomBytes(24).toString("base64url");
+      const row = (
+        await c.query(
+          "insert into identity.staff(facility,email,kind,department,digest) values($1,$2,$3,$4,$5) returning id",
+          [
+            a.facility,
+            email,
+            b.kind,
+            b.kind === "doctor" ? field(b.department) : null,
+            digest(invite),
+          ],
+        )
+      ).rows[0];
+      await log(c, a.id, "staff_invite", row.id);
+      return { invite };
+    });
+  }
+  @Post("staff/activate") async activate(@Body() b: any) {
+    const email = field(b.email, 254).toLowerCase(),
+      name = field(b.name);
+    if (
+      typeof b.password !== "string" ||
+      b.password.length < 12 ||
+      b.password.length > 128 ||
+      b.accept !== true
+    )
+      throw new BadRequestException(
+        "Use a 12–128 character password and accept the terms.",
+      );
+    return tx(async (c) => {
+      const t = (
+        await c.query(
+          `select t.*,o.sandbox,o.created owner_created,f.name practice,f.address,f.city from identity.staff t join directory.facilities f on f.id=t.facility join identity.accounts o on o.id=f.owner_id where t.digest=$1 and t.email=$2 and t.account is null and not t.revoked and t.expires>now() and o.verified and not o.disabled and (not o.sandbox or o.created>now()-interval '7 days') for update of t`,
+          [digest(field(b.invite)), email],
+        )
+      ).rows[0];
+      if (!t)
+        throw new BadRequestException(
+          "Check the invitation, email and expiry.",
+        );
+      const salt = randomBytes(16).toString("hex");
+      const hash =
+        salt + ":" + (await derive(b.password, salt)).toString("hex");
+      const id = (
+        await c.query(
+          `insert into identity.accounts(name,email,password_hash,kind,registration,specialty,verified,sandbox,created) values($1,$2,$3,$4,$5,$6,false,$7,case when $7 then $8::timestamptz else now() end) returning id`,
+          [
+            name,
+            email,
+            hash,
+            t.kind,
+            field(b.registration),
+            t.kind === "doctor" ? field(b.specialty) : null,
+            t.sandbox,
+            t.owner_created,
+          ],
+        )
+      ).rows[0].id;
+      if (t.kind !== "head") {
+        await c.query(
+          "insert into directory.facilities(owner_id,name,address,city) values($1,$2,$3,$4)",
+          [
+            id,
+            t.kind === "doctor"
+              ? name
+              : t.practice + " · " + (t.kind === "lab" ? "Lab" : "Pharmacy"),
+            t.address,
+            t.city,
+          ],
+        );
+        if (t.kind === "doctor")
+          await c.query(
+            "insert into directory.memberships(facility,doctor,active,department) values($1,$2,true,$3)",
+            [t.facility, id, t.department],
+          );
+      }
+      await c.query(
+        "update identity.staff set account=$1,digest=null where id=$2",
+        [id, t.id],
+      );
+      await log(c, id, "staff_activation", t.id);
+      return { ok: true };
+    });
+  }
+
   @Post("owner/setup") async setup(@Body() b: any) {
     const key = digest(field(b.invite, 100, 30));
     return tx(async (c) => {
@@ -330,7 +478,7 @@ class Identity {
     check(a.kind === "admin" && a.verified);
     return (
       await db.query(
-        "select a.id,a.name,a.kind,a.email,a.patient_code,a.registration,a.specialty,f.address,f.city from identity.accounts a left join directory.facilities f on f.owner_id=a.id where not verified and not disabled and a.sandbox=$1 and a.kind<>'admin' order by a.created",
+        "select a.id,a.name,a.kind,a.email,a.patient_code,a.registration,a.specialty,f.address,f.city,(select org.name from identity.staff st join directory.facilities org on org.id=st.facility where st.account=a.id) employer from identity.accounts a left join directory.facilities f on f.owner_id=a.id where not verified and not disabled and a.sandbox=$1 and a.kind<>'admin' order by a.created",
         [a.sandbox],
       )
     ).rows;
