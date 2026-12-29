@@ -1,3 +1,4 @@
+import QRCode from "qrcode";
 import {
   Body,
   Controller,
@@ -46,6 +47,95 @@ export async function user(req: any) {
 }
 @Controller()
 class Identity {
+  @Post("owner/setup") async setup(@Body() b: any) {
+    const key = digest(field(b.invite, 100, 30));
+    return tx(async (c) => {
+      const invite = (
+        await c.query(
+          "select email,seed from identity.owner_setup where digest=$1 and consumed is null and expires>now() for update",
+          [key],
+        )
+      ).rows[0];
+      if (
+        !invite ||
+        (
+          await c.query(
+            "select 1 from identity.accounts where kind='admin' and not sandbox",
+          )
+        ).rowCount
+      )
+        throw new BadRequestException(
+          "Invitation unavailable, already used or expired.",
+        );
+      const email = field(b.email, 254).toLowerCase();
+      if (
+        !/^\S+@\S+\.\S+$/.test(email) ||
+        email.endsWith(".invalid") ||
+        (invite.email && invite.email !== email)
+      )
+        throw new BadRequestException("Use the email for this invitation.");
+      if (
+        (
+          await c.query("select 1 from identity.accounts where email=$1", [
+            email,
+          ])
+        ).rowCount
+      )
+        throw new BadRequestException(
+          "This email is already registered. Existing accounts cannot be converted.",
+        );
+      const otp = new TOTP({
+        issuer: "Swastha",
+        label: email,
+        ...(invite.seed ? { secret: invite.seed } : {}),
+      });
+      if (b.step === "begin") {
+        await c.query(
+          "update identity.owner_setup set seed=$1,email=$2 where digest=$3",
+          [otp.secret.base32, email, key],
+        );
+        return {
+          qr: await QRCode.toDataURL(otp.toString(), { width: 260 }),
+          manual: otp.secret.base32,
+        };
+      }
+      if (
+        b.step !== "finish" ||
+        !invite.seed ||
+        typeof b.password !== "string" ||
+        b.password.length < 14 ||
+        b.password.length > 128
+      )
+        throw new BadRequestException(
+          "Start setup and use a password of 14–128 characters.",
+        );
+      const now = Date.now();
+      if (
+        typeof b.code !== "string" ||
+        !/^\d{6}$/.test(b.code) ||
+        otp.validate({ token: b.code, timestamp: now, window: 0 }) !== 0
+      )
+        throw new BadRequestException(
+          "Enter the current six digits from the Swastha entry in your authenticator.",
+        );
+      const salt = randomBytes(16).toString("hex");
+      const hash =
+        salt + ":" + (await derive(b.password, salt)).toString("hex");
+      const id = (
+        await c.query(
+          "insert into identity.accounts(email,name,kind,verified,approved_at,password_hash,totp,last_step) values($1,'Platform owner','admin',true,now(),$2,$3,$4) returning id",
+          [email, hash, invite.seed, Math.floor(now / 30000)],
+        )
+      ).rows[0].id;
+      await c.query(
+        "update identity.owner_setup set consumed=now(),seed=null,email=null,digest='used' where digest=$1",
+        [key],
+      );
+      await log(c, id, "owner_setup", id);
+      return { ok: true };
+    });
+  }
+
   @Post("register") async register(@Body() b: any) {
     const email = field(b.email, 254).toLowerCase(),
       kind = field(b.kind);

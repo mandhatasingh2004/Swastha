@@ -44,6 +44,7 @@ export async function local(test = false) {
     if (!(await c.query("SELECT to_regclass('clinical.files') AS t")).rows[0].t)
       await c.query(readFileSync("migrations/003.sql", "utf8"));
     await c.query(readFileSync("migrations/005.sql", "utf8"));
+    await c.query(readFileSync("migrations/006.sql", "utf8"));
     if (!test) await c.query(readFileSync("migrations/004.sql", "utf8"));
   } finally {
     await c.end();

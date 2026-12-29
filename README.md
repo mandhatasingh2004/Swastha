@@ -60,3 +60,6 @@ Hosted and local startup seed a separate set of test accounts once via 004.sql. 
 
 ## Private web profile
 Open /#profile after login. Contact preferences are separate from registered identity and public practice listings. Patients can optionally save a birthday and emergency contact for personal reference. No automated messages are sent. Use sample data for shared test accounts. Migration 005.sql creates the owner-scoped profile table.
+
+## First owner activation
+Open /#owner-setup in a signed-out browser. A private deployment invitation is required. Deployment owners may provision one row in identity.owner_setup with the SHA-256 hex digest of a fresh 32-byte random base64url invitation, intended lowercase email and short expiry. Never store the invitation in source, logs, URLs or command history. The migration creates an empty table by default. The web flow will not promote an existing account or run if any non-test admin exists. Complete setup privately and wait for the next authenticator code before signing in. Revoke an unused invitation by clearing the setup row.

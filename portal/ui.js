@@ -183,6 +183,93 @@ function header(page) {
       : link("login", "Sign in") + link("register", "Register", "primary")) +
     btn("Menu", () => $("#nav").classList.toggle("open"), "menu");
 }
+function ownerSetup() {
+  if (me) {
+    work.innerHTML = panel(
+      "Sign out first",
+      "Use a private browser window or sign out before activating the owner account.",
+      link("profile", "My profile", "secondary"),
+    );
+    return;
+  }
+  work.innerHTML =
+    '<div class="auth"><aside>' +
+    heading(
+      "Set up your admin account",
+      "You’ll need your private invitation and an authenticator app. Keep this page private.",
+    ) +
+    '</aside><form class="card" id="activate">' +
+    input("email", "Admin email", "email", 'autocomplete="username"') +
+    input(
+      "invite",
+      "Private invitation code",
+      "password",
+      'autocomplete="off" maxlength="100"',
+    ) +
+    err +
+    '<button class="action">Continue</button></form></div>';
+  const form = $("#activate");
+  form.onsubmit = (e) =>
+    submitForm(e, async ({ email, invite }) => {
+      const info = await api("owner/setup", {
+        step: "begin",
+        email,
+        invite: invite.trim(),
+      });
+      if (!form.isConnected) return;
+      work.innerHTML =
+        '<div class="auth"><aside>' +
+        heading(
+          "Connect your phone",
+          "Open your authenticator app, tap + and scan this QR code. Never share a screenshot.",
+        ) +
+        '<img style="width:min(260px,100%);height:auto;display:block;position:static" src="' +
+        esc(info.qr) +
+        '" alt="Private authenticator QR code"><details><summary>Can’t scan? Enter a time-based key</summary><code style="overflow-wrap:anywhere">' +
+        esc(info.manual) +
+        '</code></details></aside><form class="card" id="finishOwner"><h3>' +
+        esc(email) +
+        "</h3>" +
+        input(
+          "password",
+          "New password · at least 14 characters",
+          "password",
+          'autocomplete="new-password" minlength="14" maxlength="128"',
+        ) +
+        input(
+          "repeat",
+          "Repeat new password",
+          "password",
+          'autocomplete="new-password"',
+        ) +
+        input(
+          "code",
+          "6 digits from the authenticator app",
+          "text",
+          'pattern="[0-9]{6}" inputmode="numeric" autocomplete="one-time-code"',
+        ) +
+        err +
+        '<button class="action">Activate admin account</button></form></div>';
+      const finish = $("#finishOwner");
+      finish.onsubmit = (e) =>
+        submitForm(e, async (b) => {
+          if (b.password !== b.repeat) throw Error("Passwords do not match.");
+          await api("owner/setup", {
+            step: "finish",
+            email,
+            invite: invite.trim(),
+            password: b.password,
+            code: b.code,
+          });
+          if (finish.isConnected)
+            work.innerHTML =
+              heading(
+                "Admin account activated",
+                "Wait for the next code in your authenticator, then sign in to review registrations.",
+              ) + link("admin", "Administrator sign in", "primary");
+        });
+    });
+}
 function auth(reg, kind, admin = false) {
   const pick = reg && !roles[kind],
     provider = kind === "provider";
@@ -994,6 +1081,7 @@ async function render(keep = false) {
       return;
     }
 
+    if (page === "owner-setup") return ownerSetup();
     if (["login", "register", "admin"].includes(page)) {
       if (me) return go("account");
       return auth(page === "register", kind, page === "admin");

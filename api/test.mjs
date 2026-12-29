@@ -1,3 +1,4 @@
+import { randomBytes, createHash } from "node:crypto";
 import { TOTP } from "otpauth";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -28,6 +29,53 @@ test("Swastha PostgreSQL workflows", async (t) => {
         assert.equal(res.status, expected, path + JSON.stringify(result));
       return expected ? result : res.status;
     }
+    await t.test(
+      "First owner requires a valid invitation and authenticator, then consumes the invite",
+      async () => {
+        const invite = randomBytes(32).toString("base64url");
+        const req = { invite, email: "owner@example.org", step: "begin" };
+        await db.query(
+          "insert into identity.owner_setup(digest,expires) values($1,now()-interval '1 hour')",
+          [createHash("sha256").update(invite).digest("hex")],
+        );
+        await call("guest", "owner/setup", req, 400);
+        await db.query(
+          "update identity.owner_setup set expires=now()+interval '1 hour'",
+        );
+        await call(
+          "guest",
+          "owner/setup",
+          { ...req, invite: invite + "z" },
+          400,
+        );
+        const setup = await call("guest", "owner/setup", req);
+        assert.ok(setup.qr.startsWith("data:image/png;base64,"));
+        await call(
+          "guest",
+          "owner/setup",
+          { ...req, email: "other@example.org" },
+          400,
+        );
+        const data = {
+          ...req,
+          step: "finish",
+          password: "testing-password-only",
+        };
+        await call("guest", "owner/setup", { ...data, code: "invalid" }, 400);
+        const otp = new TOTP({ secret: setup.manual });
+        await call("guest", "owner/setup", { ...data, code: otp.generate() });
+        await call("guest", "owner/setup", req, 400);
+        await call("guest", "login", data, 401);
+        assert.equal(
+          (
+            await db.query(
+              "select seed from identity.owner_setup where consumed is not null",
+            )
+          ).rows[0].seed,
+          null,
+        );
+      },
+    );
     const ids = {};
     await t.test("Registration, login and server identity", async () => {
       await call("guest", "visits", undefined, 401);

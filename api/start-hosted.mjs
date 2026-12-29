@@ -46,6 +46,9 @@ try {
   await c.query(
     await readFile(new URL("./migrations/005.sql", import.meta.url), "utf8"),
   );
+  await c.query(
+    await readFile(new URL("./migrations/006.sql", import.meta.url), "utf8"),
+  );
   await c.query("SELECT 1 FROM clinical.notes LIMIT 0");
 } finally {
   await c.end();
