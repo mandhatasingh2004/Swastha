@@ -1,3 +1,4 @@
+import { Connect } from "./connect.js";
 import { Guide } from "./guide.js";
 import { Billing } from "./billing.js";
 import { RecordsModule } from "./records.js";
@@ -25,7 +26,7 @@ import { VisitsModule } from "./visits.js";
     CareModule,
     RecordsModule,
   ],
-  controllers: [Billing, Guide],
+  controllers: [Billing, Guide, Connect],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 class App {}

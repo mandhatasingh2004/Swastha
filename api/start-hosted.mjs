@@ -40,9 +40,10 @@ try {
     await c.query(
       await readFile(new URL("./migrations/003.sql", import.meta.url), "utf8"),
     );
-  await c.query(
-    await readFile(new URL("./migrations/004.sql", import.meta.url), "utf8"),
-  );
+  if (env.SEED_SANDBOX === "true")
+    await c.query(
+      await readFile(new URL("./migrations/004.sql", import.meta.url), "utf8"),
+    );
   await c.query(
     await readFile(new URL("./migrations/005.sql", import.meta.url), "utf8"),
   );
@@ -57,6 +58,9 @@ try {
   );
   await c.query(
     await readFile(new URL("./migrations/009.sql", import.meta.url), "utf8"),
+  );
+  await c.query(
+    await readFile(new URL("./migrations/010.sql", import.meta.url), "utf8"),
   );
   await c.query("SELECT 1 FROM clinical.notes LIMIT 0");
   if (!env.FILES_DATABASE_URL) {

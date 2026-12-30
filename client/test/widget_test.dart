@@ -9,20 +9,19 @@ class EmptyApi extends Api {
 }
 
 void main() {
-  testWidgets(
-    'Public directory and registration are reachable without staff controls',
-    (tester) async {
-      await tester.pumpWidget(Swastha(service: EmptyApi()));
-      await tester.pumpAndSettle();
-      expect(find.text('Practice'), findsNothing);
-      await tester.tap(find.text('Find a doctor'));
-      await tester.pumpAndSettle();
-      expect(find.text('No matching practices'), findsOneWidget);
-      await tester.tap(find.text('Sign in'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('New here? Create account'));
-      await tester.pumpAndSettle();
-      expect(find.text('Create account'), findsOneWidget);
-    },
-  );
+  testWidgets('Guests must sign in before finding care and can register', (
+    tester,
+  ) async {
+    await tester.pumpWidget(Swastha(service: EmptyApi()));
+    await tester.pumpAndSettle();
+    expect(find.text('Practice'), findsNothing);
+    await tester.tap(find.text('Find a doctor'));
+    await tester.pumpAndSettle();
+    expect(find.text('Welcome back'), findsOneWidget);
+    expect(find.text('No matching practices'), findsNothing);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('New here? Create account'));
+    await tester.pumpAndSettle();
+    expect(find.text('Create account'), findsOneWidget);
+  });
 }

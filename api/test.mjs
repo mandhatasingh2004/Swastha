@@ -584,7 +584,15 @@ test("Swastha PostgreSQL workflows", async (t) => {
         };
         await call("hb", "staff", req, 403);
         await call("pa", "staff", req, 403);
-        for (const kind of ["head", "lab", "pharmacy", "doctor", "nurse"]) {
+        for (const kind of [
+          "head",
+          "lab",
+          "pharmacy",
+          "doctor",
+          "nurse",
+          "coordinator",
+          "accounts",
+        ]) {
           const email = kind + "-staff@example.org",
             password = "test-only-secret";
           const { invite } = await call("ha", "staff", {
@@ -802,6 +810,96 @@ test("Swastha PostgreSQL workflows", async (t) => {
           await call(who, "records?visit=" + active, undefined, 403);
       },
     );
+    await t.test("Coordinator and accounts are separate", async () => {
+      await call("unitcoordinator", "visits");
+      await call("unitcoordinator", "finance", undefined, 403);
+      await call("unitaccounts", "visits", undefined, 403);
+      assert.ok(
+        (await call("unitaccounts", "finance")).rows.every(
+          (x) => x.id !== f.hb,
+        ),
+      );
+      for (const who of ["unitcoordinator", "unitaccounts"])
+        await call(who, "records?visit=" + active, undefined, 403);
+    });
+    await t.test(
+      "Messages and receipts follow the assigned encounter",
+      async () => {
+        assert.ok((await call(owner, "threads")).some((x) => x.id === active));
+        await call(owner, "thread", { id: active, body: "Hello doctor" });
+        assert.equal(
+          (await call("doc", "threads")).find((x) => x.id === active).unread,
+          1,
+        );
+        for (const who of [other, "unitdoctor", "unitcoordinator"])
+          await call(who, "thread", { id: active }, 403);
+        assert.equal(
+          (await call("doc", "thread", { id: active })).messages[0].body,
+          "Hello doctor",
+        );
+        assert.ok(
+          (await call(owner, "thread", { id: active })).messages[0].opened,
+        );
+      },
+    );
+    await t.test(
+      "Appointment reminders are idempotent and opt-out is respected",
+      async () => {
+        const { reminders } = await import("./dist/connect.js");
+        const now = (
+          await db.query(
+            "select starts-interval '10 hours' as simulated from scheduling.visits where id=$1",
+            [active],
+          )
+        ).rows[0].simulated;
+        await call(owner, "inbox", {
+          action: "settings",
+          remind: false,
+          email: false,
+        });
+        const count = async () =>
+          (
+            await db.query(
+              "select count(*)::int n from connect.alerts where reference=$1 and category='Reminder'",
+              [active],
+            )
+          ).rows[0].n;
+        await reminders(now);
+        assert.equal(await count(), 0);
+        await call(owner, "inbox", {
+          action: "settings",
+          remind: true,
+          email: false,
+        });
+        await reminders(now);
+        await reminders(now);
+        assert.equal(await count(), 1);
+      },
+    );
+    await t.test("Notification ownership and preferences", async () => {
+      const id = (await call("doc", "inbox")).alerts.find(
+        (x) => x.category === "Messages",
+      ).id;
+      await call(owner, "inbox", { id, action: "archive" }, 403);
+      for (const action of ["read", "unread", "archive", "restore", "readAll"])
+        await call("doc", "inbox", { action, id });
+      await call(owner, "inbox", {
+        action: "settings",
+        remind: false,
+        email: false,
+      });
+      assert.equal((await call(owner, "inbox")).prefs.remind, false);
+    });
+    await t.test(
+      "Saved care is personal and feedback requires completion",
+      async () => {
+        await call(owner, "saved", { id: f.ha, save: true });
+        assert.equal((await call(owner, "saved"))[0].id, f.ha);
+        assert.equal((await call(other, "saved")).length, 0);
+        await call(owner, "saved", { id: f.ha, save: false });
+        await call(owner, "feedback", { id: active, rating: 5 }, 403);
+      },
+    );
     await t.test(
       "Finish once, deliver both orders and close chart immediately",
       async () => {
@@ -816,6 +914,11 @@ test("Swastha PostgreSQL workflows", async (t) => {
         await call("doc", "visit", data);
         await call("doc", "visit", data, 403);
         await call("doc", "records?visit=" + active, undefined, 403);
+        await call("doc", "thread", { id: active }, 403);
+        await call(owner, "thread", { id: active }, 403);
+        await call(other, "feedback", { id: active, rating: 5 }, 403);
+        await call(owner, "feedback", { id: active, rating: 5 });
+        assert.equal((await call("ha", "ratings")).average, null);
         await call(
           "doc",
           "order",

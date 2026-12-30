@@ -35,12 +35,16 @@ export class Billing {
     const a = await user(r);
     check(
       a.kind === "admin" ||
-        (a.kind === "head" && a.parent) ||
+        (["head", "accounts"].includes(a.kind) && a.parent) ||
         (a.facility && !a.parent) ||
         (a.parent && ["lab", "pharmacy"].includes(a.kind)),
     );
     const scope =
-      a.kind === "admin" ? null : a.kind === "head" ? a.parent : a.facility;
+      a.kind === "admin"
+        ? null
+        : ["head", "accounts"].includes(a.kind)
+          ? a.parent
+          : a.facility;
     const rows = (
       await db.query(
         `with payments as (
@@ -58,6 +62,22 @@ export class Billing {
         [a.sandbox, scope],
       )
     ).rows;
+    if (a.kind === "accounts")
+      return {
+        rows: rows.map(
+          ({ id, name, address, city, kind, gross, commission, receipts }) => ({
+            id,
+            name,
+            address,
+            city,
+            kind,
+            gross,
+            commission,
+            receipts,
+          }),
+        ),
+        rate: rate(),
+      };
     return { rows, rate: rate() };
   }
   @Post("checkout") async checkout(@Req() r: any, @Body() b: any) {

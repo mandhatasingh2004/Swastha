@@ -9,7 +9,9 @@ class Api {
   String? token;
   Future<dynamic> call(String path, [Data? body]) async {
     const configured = String.fromEnvironment('API_URL');
-    final base = configured.isEmpty && kIsWeb ? Uri.base.origin : configured;
+    final base = configured.isEmpty
+        ? (kIsWeb ? Uri.base.origin : "https://swastha.up.railway.app")
+        : configured;
     if (base.isEmpty) throw 'Configure API_URL for the mobile app.';
     final uri = Uri.parse('$base/api/$path');
     final headers = {

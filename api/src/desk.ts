@@ -10,7 +10,7 @@ import {
 import { db, tx, check, log, uuid, field } from "./db.js";
 import { user } from "./identity.js";
 const scope = (a: any) =>
-  a.kind === "reception"
+  ["reception", "coordinator"].includes(a.kind)
     ? a.parent
     : ["clinic", "doctor"].includes(a.kind) && !a.parent
       ? a.facility

@@ -90,7 +90,7 @@ class Identity {
       }
       check(
         b.action === "invite" &&
-          (b.kind === "doctor" ||
+          (["doctor", "coordinator", "accounts"].includes(b.kind) ||
             (a.kind === "hospital" &&
               ["lab", "pharmacy", "head", "reception", "nurse"].includes(
                 b.kind,
@@ -170,7 +170,11 @@ class Identity {
           ],
         )
       ).rows[0].id;
-      if (!["head", "reception", "nurse"].includes(t.kind)) {
+      if (
+        !["head", "reception", "nurse", "coordinator", "accounts"].includes(
+          t.kind,
+        )
+      ) {
         await c.query(
           "insert into directory.facilities(owner_id,name,address,city) values($1,$2,$3,$4)",
           [

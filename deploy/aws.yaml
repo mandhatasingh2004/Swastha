@@ -1,0 +1,74 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Swastha application tier on existing private ECS infrastructure
+Parameters:
+  Cluster: {Type: String}
+  PrivateSubnets: {Type: 'List<AWS::EC2::Subnet::Id>'}
+  AppSecurityGroup: {Type: 'AWS::EC2::SecurityGroup::Id'}
+  TargetGroup: {Type: String}
+  Image: {Type: String, AllowedPattern: '.+@sha256:[a-f0-9]{64}'}
+  PublicOrigin: {Type: String, AllowedPattern: 'https://[a-zA-Z0-9.-]+'}
+  CoreUrlSecret: {Type: String, AllowedPattern: 'arn:aws:secretsmanager:.+'}
+  FilesUrlSecret: {Type: String, AllowedPattern: 'arn:aws:secretsmanager:.+'}
+  ExecutionRoleArn: {Type: String}
+  AppRoleArn: {Type: String}
+  FromEmail: {Type: String, Default: ''}
+  Replicas: {Type: Number, AllowedValues: [0, 1, 2], Default: 0}
+Resources:
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 14
+  Task:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Cpu: '512'
+      Memory: '1024'
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      ExecutionRoleArn: {Ref: ExecutionRoleArn}
+      TaskRoleArn: {Ref: AppRoleArn}
+      ContainerDefinitions:
+        - Name: swastha
+          Image: {Ref: Image}
+          Essential: true
+          User: node
+          PortMappings: [{ContainerPort: 3000, Protocol: tcp}]
+          Environment:
+            - {Name: WEB_ORIGIN, Value: {Ref: PublicOrigin}}
+            - {Name: AWS_REGION, Value: {Ref: 'AWS::Region'}}
+            - {Name: SES_FROM, Value: {Ref: FromEmail}}
+            - {Name: SEED_SANDBOX, Value: 'false'}
+          Secrets:
+            - {Name: DATABASE_URL, ValueFrom: {Ref: CoreUrlSecret}}
+            - {Name: FILES_DATABASE_URL, ValueFrom: {Ref: FilesUrlSecret}}
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: {Ref: Logs}
+              awslogs-region: {Ref: 'AWS::Region'}
+              awslogs-stream-prefix: api
+          HealthCheck:
+            Command: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/ready').then(r=>r.json()).then(d=>process.exit(d.ready && d.documents==='separate'?0:1)).catch(()=>process.exit(1))"]
+            Interval: 30
+            Timeout: 8
+            Retries: 3
+            StartPeriod: 60
+  Service:
+    Type: AWS::ECS::Service
+    Properties:
+      Cluster: {Ref: Cluster}
+      LaunchType: FARGATE
+      TaskDefinition: {Ref: Task}
+      DesiredCount: {Ref: Replicas}
+      HealthCheckGracePeriodSeconds: 90
+      DeploymentConfiguration:
+        DeploymentCircuitBreaker: {Enable: true, Rollback: true}
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: DISABLED
+          SecurityGroups: [{Ref: AppSecurityGroup}]
+          Subnets: {Ref: PrivateSubnets}
+      LoadBalancers:
+        - ContainerName: swastha
+          ContainerPort: 3000
+          TargetGroupArn: {Ref: TargetGroup}

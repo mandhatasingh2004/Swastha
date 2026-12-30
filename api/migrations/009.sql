@@ -1,6 +1,6 @@
 BEGIN;
 ALTER TABLE identity.staff DROP CONSTRAINT IF EXISTS staff_kind_check;
-ALTER TABLE identity.staff ADD CONSTRAINT staff_kind_check CHECK(kind IN ('doctor','head','lab','pharmacy','reception','nurse'));
+ALTER TABLE identity.staff ADD CONSTRAINT staff_kind_check CHECK(kind IN ('doctor','head','lab','pharmacy','reception','nurse','coordinator','accounts'));
 ALTER TABLE identity.profiles ADD COLUMN IF NOT EXISTS blood text;
 ALTER TABLE directory.facilities ADD COLUMN IF NOT EXISTS wards jsonb;
 ALTER TABLE directory.memberships ADD COLUMN IF NOT EXISTS consultation integer CHECK(consultation BETWEEN 0 AND 1000000);

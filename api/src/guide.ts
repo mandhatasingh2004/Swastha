@@ -4,6 +4,42 @@ import { field } from "./db.js";
 // Nearest-example intent classifier. No medical advice or tools.
 const corpus = [
   [
+    "patient hospital clinic doctor reception head admin lab pharmacy nurse coordinator accounts",
+    "inbox",
+    "Notifications",
+    "inbox reminder notifications notification alerts email reminders updates suchna",
+  ],
+  [
+    "patient doctor",
+    "messages",
+    "Appointment messages",
+    "chat messages message baat sandesh conversation reply text",
+  ],
+  [
+    "patient",
+    "saved",
+    "Saved care",
+    "saved favourites pinned favorites bookmark",
+  ],
+  [
+    "patient",
+    "visits/completed",
+    "Rate a visit",
+    "review experience rating feedback stars",
+  ],
+  [
+    "coordinator",
+    "visits",
+    "Appointment queue",
+    "booking queue requests schedule appointments",
+  ],
+  [
+    "accounts",
+    "finance",
+    "Collections",
+    "fees income receipts finance revenue collections payments",
+  ],
+  [
     "hospital clinic",
     "review",
     "Staff review",
@@ -88,7 +124,7 @@ const corpus = [
     "apply hospital clinic join work",
   ],
   [
-    "patient doctor hospital clinic head lab pharmacy admin reception nurse",
+    "patient doctor hospital clinic head lab pharmacy admin reception nurse accounts coordinator",
     "profile",
     "My profile",
     "profile contact personal name phone blood group logout sign out birthday",
@@ -113,6 +149,9 @@ export class Guide {
         .replace(/अपॉइंटमेंट|बुकिंग/g, " appointment ")
         .replace(/इमरजेंसी|दुर्घटना/g, " emergency ")
         .replace(/रिपोर्ट/g, " report ")
+        .replace(/मैसेज|संदेश|चैट/g, " messages ")
+        .replace(/नोटिफिकेशन|सूचना/g, " notifications ")
+        .replace(/रेटिंग/g, " rating ")
         .replace(/दवा/g, " medicine ")
         .toLowerCase()
         .match(/[a-z]+/g) || [],
