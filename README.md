@@ -24,8 +24,8 @@ npm run reviewer -- reviewer@example.invalid
 1. Register a hospital and a doctor separately with fictional registration numbers, locations and passwords of at least 12 characters. Doctor registration creates a public practice address after approval. Each public email has one account type. Sign out between accounts or use separate browser profiles.
 2. Reviewer → Review. Check registration separately and approve the two listings. Approval is manual. No external registry is contacted.
 3. Doctor → Home → Join a hospital or clinic → Apply to join the hospital. Hospital → Practice → Approve membership. Refresh after switching between sessions.
-4. The hospital can update reported bed availability and publish a future half-hour appointment on the hour or half hour in India. A doctor can publish for their independent practice too. The same doctor cannot publish the same time twice. Prices are whole INR. Device-local time is displayed.
-5. Patient → Find care → search by specialty, name or city → choose slot → confirm request. Hospital or independent owner confirms or declines under Visits. Payment happens outside the app.
+4. Hospital → Practice → set a consultation fee for each active doctor. Invite Reception in Staff. The receptionist activates the invitation at /#staff-join and completes independent review. Reception updates General, ICU, Paediatric and Private capacity and availability under Beds.
+5. Patient → Find care → Hospitals, Clinics or Doctors → a provider → department if applicable → doctor → preferred date. Reception, the clinic owner or the independent doctor assigns the time in Appointments. The patient can cancel a pending request.
 6. Patient → Visits → Allow doctor access. After the appointment starts the assigned doctor can finalize a visit note. The patient can read it and revoke the doctor's future access. A note is not a prescription.
 7. Emergency opens a confirmation for the phone dialler. It does not request transport.
 
@@ -48,7 +48,7 @@ Apply api/migrations/001.sql through 003.sql and then 005.sql through 008.sql in
 The root Dockerfile serves the checked-in Flutter Web release and the NestJS API on one origin. Refresh the tracked client/build/web after editing Flutter. On Railway attach a dedicated empty PostgreSQL database using DATABASE_URL, generate an HTTPS domain and set WEB_ORIGIN to its origin without a trailing slash if RAILWAY_PUBLIC_DOMAIN is unavailable. Keep LOCAL_HTTP unset. Startup initializes the schema once under an advisory lock. GET /api/ready checks database connectivity. Do not connect the local database. Use only synthetic test data. No hosted deployment is implied by this configuration.
 
 ## Web portal update
-The root page is now the WebGL-enabled portal in portal/. The original Flutter Web client remains at /flutter.html. Both use the same API. Apply migrations/002.sql after 001.sql on externally managed databases. Local and hosted startup apply missing migrations automatically. The new web portal includes doctor-issued evaluation orders, patient routing, lab scheduling, text results, pharmacy fulfillment and practice-specific offline collections. These are evaluation workflows only. They do not implement real prescription signing, dispensing, payment processing or clinical review.
+The root portal includes a scroll-driven perspective sequence, a role-scoped directory and orders. The legacy /flutter.html route redirects to the portal until a new Flutter build is available. Local and hosted startup apply database migrations. Use synthetic data until the clinical and operational controls are independently validated.
 
 ## Account review and patient files
 
@@ -70,7 +70,11 @@ The signed-in Home menu groups tools by role. A verified provider can edit their
 Teams appear on hospital and clinic cards even when no appointment is open. Doctors use Home → Join a practice. A practice owner acts on pending memberships and assigns departments from Practice. Map pins are optional. Nearby sorting runs in the browser for the loaded results. Directions open an external map using the provider coordinates or address. The original Flutter client does not contain these web changes. For manual databases, apply 006.sql and 007.sql after 005.sql.
 
 ## Appointment workflow
-Sign in at /#login to open the role dashboard. Patients can book from /#book or Find care. Practices must approve a doctor and publish an available slot before it appears. Independent doctors can publish under their own practice. Use /#visits to confirm or decline requests as the practice owner. Assigned doctors can view confirmed appointments and complete consultations after the start time with patient sharing enabled. Lab and pharmacy requests are issued from completed visits. Payment collection is recorded offline. Production and test accounts see separate directories.
+Use /#login for account access. Hospital administrators manage the directory, team and fees and see aggregate activity and revenue. Reception works within the inviting facility and records attendance and offline payments. Nurses have a private profile only. Reception and nurses have no clinical record or finance dashboard access. Clinical completion remains with the assigned doctor after the scheduled start and consent.
+
+The booking API accepts a facility, doctor and preferred day in India within 90 days. It snapshots the consultation fee, falling back to the fee from the latest published slot for older practices. Pending requests are sorted by day and arrival. The scheduler ranks available half-hours using published times, then recent visit frequency per doctor within the facility. The fallback window is 09:00–18:00 IST. Staff must verify working hours. Suggestions do not reserve a slot. PostgreSQL constraints enforce uniqueness for both the doctor and patient when staff confirm.
+
+The guide matches service intents locally on the API. Directory follow-ups run in the browser. It never submits a booking. Prescriptions and lab PDFs are optional clinician attachments to a completed visit. Home delivery requests require an attached prescription. The pharmacy must verify it and arrange fulfilment separately. PDF parsing checks structure, not signatures or safety. No courier, clinical validation, external alerts or automated diagnosis is included.
 
 
 ## Hospital staff and collections

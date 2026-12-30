@@ -4,10 +4,22 @@ import { field } from "./db.js";
 // Nearest-example intent classifier. No medical advice or tools.
 const corpus = [
   [
+    "reception hospital head",
+    "overview",
+    "Hospital overview",
+    "wards bed beds capacity nurses overview",
+  ],
+  [
+    "reception",
+    "visits",
+    "Reception queue",
+    "assign date queue patient reception schedule timing appointments",
+  ],
+  [
     "patient",
     "book",
     "Book appointment",
-    "book appointment doctor consultation slot time milna dikhana booking",
+    "book appointment doctor consultation date time kab milna dikhana booking",
   ],
   [
     "patient",
@@ -16,7 +28,7 @@ const corpus = [
     "hospital nearby paas clinic doctor location direction beds bed khali specialist",
   ],
   [
-    "patient doctor hospital clinic",
+    "patient doctor reception clinic",
     "visits",
     "Appointments",
     "appointments visits reschedule cancel confirm prescription note doctor sharing patient permission fees receipt payment",
@@ -43,7 +55,7 @@ const corpus = [
     "hospital clinic",
     "staff",
     "Staff access",
-    "invite staff login credentials add employee lab pharmacist head",
+    "invite staff login credentials add employee lab pharmacist head nurse reception",
   ],
   [
     "hospital clinic lab pharmacy head admin doctor",
@@ -70,10 +82,10 @@ const corpus = [
     "apply hospital clinic join work",
   ],
   [
-    "patient doctor hospital clinic head lab pharmacy admin",
+    "patient doctor hospital clinic head lab pharmacy admin reception nurse",
     "profile",
     "My profile",
-    "profile contact personal name phone logout sign out birthday",
+    "profile contact personal name phone blood group logout sign out birthday",
   ],
 ];
 const docs = corpus.map((row) => new Set(row[3].split(" ")));
@@ -90,6 +102,12 @@ export class Guide {
     const a = await user(r);
     const terms = new Set(
       field(b.query, 160)
+        .replace(/अस्पताल|हॉस्पिटल/g, " hospital ")
+        .replace(/डॉक्टर/g, " doctor ")
+        .replace(/अपॉइंटमेंट|बुकिंग/g, " appointment ")
+        .replace(/इमरजेंसी|दुर्घटना/g, " emergency ")
+        .replace(/रिपोर्ट/g, " report ")
+        .replace(/दवा/g, " medicine ")
         .toLowerCase()
         .match(/[a-z]+/g) || [],
     );

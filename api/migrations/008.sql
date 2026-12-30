@@ -1,6 +1,6 @@
 BEGIN;
 ALTER TABLE identity.accounts DROP CONSTRAINT IF EXISTS accounts_kind_check;
-ALTER TABLE identity.accounts ADD CONSTRAINT accounts_kind_check CHECK(kind IN ('patient','doctor','hospital','clinic','admin','lab','pharmacy','head'));
+ALTER TABLE identity.accounts ADD CONSTRAINT accounts_kind_check CHECK(kind IN ('patient','doctor','hospital','clinic','admin','lab','pharmacy','head','reception','nurse'));
 CREATE TABLE IF NOT EXISTS identity.staff(
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  facility uuid NOT NULL REFERENCES directory.facilities,

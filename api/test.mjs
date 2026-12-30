@@ -146,6 +146,7 @@ test("Swastha PostgreSQL workflows", async (t) => {
       async () => {
         const values = {
           preferred: "A",
+          blood: "AB+",
           phone: "+91 90000 00000",
           city: "Delhi",
           birthday: "2000-02-29",
@@ -156,6 +157,8 @@ test("Swastha PostgreSQL workflows", async (t) => {
         await call("pa", "profile", values);
         assert.equal((await call("pa", "profile")).phone, "+919000000000");
         assert.equal((await call("pb", "profile")).phone, null);
+        assert.equal((await call("pa", "profile")).blood, "AB+");
+        await call("pa", "profile", { ...values, blood: "wrong" }, 403);
         await call("pa", "profile", { ...values, birthday: "2023-02-29" }, 400);
         await call("pa", "profile", { ...values, id: ids.pb }, 400);
         await call("pa", "profile", { ...values, kind: "admin" }, 400);
@@ -210,7 +213,7 @@ test("Swastha PostgreSQL workflows", async (t) => {
         const publish = { ...accept, action: "publish", starts, fee: 500 };
         await call("ha", "manage", publish);
         await call("doc", "manage", { ...publish, id: f.doc }, 409);
-        slot = (await call("pa", "directory")).slots[0].id;
+        assert.deepEqual((await call("pa", "directory")).slots, []);
       },
     );
     await t.test(
@@ -258,21 +261,75 @@ test("Swastha PostgreSQL workflows", async (t) => {
       },
     );
     let owner, other;
-    await t.test("Concurrent booking yields one winner", async () => {
-      const results = await Promise.all(
-        ["pa", "pb"].map((x) => call(x, "book", { id: slot }, 0)),
-      );
-      assert.deepEqual([...results].sort(), [201, 409]);
-      owner = results[0] === 201 ? "pa" : "pb";
-      other = owner === "pa" ? "pb" : "pa";
-      v = (await call(owner, "visits"))[0].id;
-    });
+    await t.test(
+      "Date requests and concurrent reception allocation",
+      async () => {
+        const email = "desk@example.org",
+          password = "test-only-secret";
+        const { invite } = await call("ha", "staff", {
+          action: "invite",
+          kind: "reception",
+          email,
+        });
+        await call("guest", "staff/activate", {
+          invite,
+          email,
+          password,
+          name: "Desk user",
+          registration: "TEST-DESK",
+          accept: true,
+        });
+        const row = (await call("admin", "review")).find(
+          (x) => x.email === email,
+        );
+        await call("admin", "verify", {
+          id: row.id,
+          decision: "approve",
+          checked: true,
+        });
+        await call("desk", "login", { email, password });
+        await call("desk", "finance", undefined, 403);
+        await call("ha", "beds", {}, 403);
+        await call(
+          "desk",
+          "beds",
+          Object.fromEntries(
+            ["General", "ICU", "Paediatric", "Private"].map((k) => [
+              k,
+              { free: 1, capacity: 3 },
+            ]),
+          ),
+        );
+        assert.equal((await call("ha", "overview")).beds, 4);
+        const local = new Date(+new Date(starts) + 19800000).toISOString(),
+          day = local.slice(0, 10),
+          time = local.slice(11, 16);
+        const data = { facility: f.ha, doctor: ids.doc, day };
+        await call("pa", "book", { ...data, time }, 403);
+        const req = await Promise.all(
+          ["pa", "pb"].map((x) => call(x, "book", data)),
+        );
+        const queue = await call("desk", "requests");
+        assert.equal(queue.length, 2);
+        assert.equal(queue[0].suggested, time);
+        const assign = { id: req[0].id, action: "assigned", time };
+        for (const who of ["ha", "pa", "hb"])
+          await call(who, "allocate", assign, 403);
+        const results = await Promise.all(
+          req.map((x) => call("desk", "allocate", { ...assign, id: x.id }, 0)),
+        );
+        assert.deepEqual([...results].sort(), [201, 409]);
+        owner = results[0] === 201 ? "pa" : "pb";
+        other = owner === "pa" ? "pb" : "pa";
+        v = (await call(owner, "visits"))[0].id;
+      },
+    );
     await t.test("Organisation and patient separation", async () => {
       for (const x of ["hb", other]) {
         assert.deepEqual(await call(x, "visits"), []);
         await call(x, "visit", { action: "confirmed", id: v }, 403);
       }
-      await call("ha", "visit", { id: v, action: "confirmed" });
+      await call("ha", "visit", { id: v, action: "confirmed" }, 403);
     });
     await t.test("Consent, clinical note, audit and revocation", async () => {
       const past = (
@@ -393,6 +450,56 @@ test("Swastha PostgreSQL workflows", async (t) => {
       await call(owner, "visit", { id: v, action: "share" });
       assert.equal((await pdf("doc", "file/" + u.id)).status, 200);
       assert.equal((await pdf("doc", "receipt/" + v)).status, 403);
+      const prescription = await call("doc", "order", {
+        action: "issue",
+        id: v,
+        kind: "pharmacy",
+        details: "test instructions",
+        pdf: bytes.toString("base64"),
+      });
+      const send = {
+        id: prescription.id,
+        action: "send",
+        provider: f.shop,
+        delivery: "Sample delivery address",
+      };
+      await call(owner, "order", send);
+      const file = (await call("shop", "orders")).find(
+        (x) => x.id === prescription.id,
+      );
+      assert.equal(file.delivery, send.delivery);
+      assert.equal(
+        (await call("doc", "orders")).find((x) => x.id === prescription.id)
+          .delivery,
+        null,
+      );
+      assert.equal((await pdf("shop", "file/" + file.attachment)).status, 200);
+      assert.equal((await pdf("shop", "file/" + u.id)).status, 403);
+      assert.equal((await pdf(other, "file/" + file.attachment)).status, 403);
+      await call("shop", "order", { id: prescription.id, action: "declined" });
+      assert.equal((await pdf("shop", "file/" + file.attachment)).status, 403);
+      const test = (await call("lab", "orders")).find(
+        (x) => x.state === "accepted",
+      );
+      await db.query(
+        "update clinical.requests set scheduled=now()-interval '1 day' where id=$1",
+        [test.id],
+      );
+      await call("lab", "order", {
+        id: test.id,
+        action: "complete",
+        result: "test report",
+        pdf: bytes.toString("base64"),
+      });
+      const report = (await call(owner, "records")).documents.find((x) =>
+        x.title.startsWith("Lab report"),
+      );
+      assert.equal((await pdf(owner, "file/" + report.id)).status, 200);
+      assert.equal((await pdf("desk", "file/" + report.id)).status, 403);
+      await call("desk", "arrival", { id: v, status: "Checked in" });
+      await call("desk", "arrival", { id: v, status: "Seen" });
+      await call("desk", "arrival", { id: v, status: "Checked in" }, 403);
+
       assert.equal((await pdf(owner, "receipt/" + v)).status, 200);
       await call(owner, "visit", { id: v, action: "revoke" });
       assert.equal((await pdf("doc", "file/" + u.id)).status, 403);
@@ -413,7 +520,7 @@ test("Swastha PostgreSQL workflows", async (t) => {
         };
         await call("hb", "staff", req, 403);
         await call("pa", "staff", req, 403);
-        for (const kind of ["head", "lab", "pharmacy", "doctor"]) {
+        for (const kind of ["head", "lab", "pharmacy", "doctor", "nurse"]) {
           const email = kind + "-staff@example.org",
             password = "test-only-secret";
           const { invite } = await call("ha", "staff", {
@@ -446,6 +553,9 @@ test("Swastha PostgreSQL workflows", async (t) => {
           await call("unit" + kind, "login", { email, password });
           assert.equal((await call("unit" + kind, "me")).parent, f.ha);
         }
+        await call("unitnurse", "visits", undefined, 403);
+        await call("unitnurse", "finance", undefined, 403);
+        assert.equal((await call("ha", "overview")).nurses, "1");
         const finance = await call("unithead", "finance");
         assert.equal(finance.rows.length, 3);
         assert.ok(finance.rows.every((x) => x.id !== f.hb));
@@ -545,6 +655,47 @@ test("Swastha PostgreSQL workflows", async (t) => {
         } finally {
           globalThis.fetch = actual;
           delete process.env.RAZORPAY_MERCHANTS_JSON;
+        }
+      },
+    );
+    await t.test(
+      "Clinic and independent queues stay separate and prices are scoped",
+      async () => {
+        await call("doc", "manage", { action: "apply", id: f.hb });
+        await call("hb", "manage", {
+          action: "accept",
+          id: f.hb,
+          doctor: ids.doc,
+        });
+        const day = new Date(Date.now() + 4 * 86400000)
+          .toISOString()
+          .slice(0, 10);
+        for (const [who, fee] of [
+          ["hb", 350],
+          ["doc", 600],
+        ]) {
+          const data = { facility: f[who], doctor: ids.doc, day };
+          await call(
+            "ha",
+            "manage",
+            { action: "price", id: f[who], doctor: ids.doc, fee },
+            403,
+          );
+          await call(who, "manage", {
+            action: "price",
+            id: f[who],
+            doctor: ids.doc,
+            fee,
+          });
+          const { id } = await call("pa", "book", data);
+          const item = (await call(who, "requests")).find((x) => x.id === id);
+          assert.equal(item.fee, fee);
+          await call("desk", "allocate", { id, action: "declined" }, 403);
+          await call(who, "allocate", {
+            id,
+            action: "assigned",
+            time: item.suggested,
+          });
         }
       },
     );

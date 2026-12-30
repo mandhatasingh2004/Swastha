@@ -34,9 +34,7 @@ export async function build() {
   app.useStaticAssets(resolve("../portal"));
   app
     .getHttpAdapter()
-    .get("/flutter.html", (_req: any, res: any) =>
-      res.sendFile(resolve("../client/build/web/index.html")),
-    );
+    .get("/flutter.html", (_req: any, res: any) => res.redirect("/"));
   app.setGlobalPrefix("api");
   app.useBodyParser("json", { limit: "6mb" });
   app.use("/api", (req: any, res: any, next: any) => {

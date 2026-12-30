@@ -125,19 +125,22 @@ class Directory {
 
     const facilities = (
       await db.query(
-        `select f.id,f.name,f.city,f.address,f.beds,f.updated,f.photo is not null pictured,f.hours,f.about,f.departments,f.contact,f.lat,f.lng,
- (select coalesce(json_agg(json_build_object('name',d.name,'specialty',d.specialty,'department',m.department,'photo',case when df.photo is not null then df.id end) order by d.name),'[]') from directory.memberships m join identity.accounts d on d.id=m.doctor join directory.facilities df on df.owner_id=d.id where m.facility=f.id and m.active and d.verified and not d.disabled and d.sandbox=o.sandbox and d.id<>o.id) as doctors,o.kind,o.specialty from directory.facilities f join identity.accounts o on f.owner_id=o.id where o.verified and not o.disabled and not exists(select 1 from identity.staff z where z.account=o.id and z.kind='doctor') and o.sandbox=$1 and ($2::uuid is null or f.owner_id=$2) order by f.name limit 500`,
+        `select f.id,f.name,f.city,f.address,f.beds,f.wards,f.updated,f.photo is not null pictured,f.hours,f.about,f.departments,f.contact,f.lat,f.lng,
+ (select coalesce(json_agg(json_build_object('id',d.id,'fee',coalesce(m.consultation,(select fee from scheduling.slots where facility=m.facility and doctor=m.doctor order by starts desc limit 1)),'name',d.name,'specialty',d.specialty,'department',m.department,'photo',case when df.photo is not null then df.id end) order by d.name),'[]') from directory.memberships m join identity.accounts d on d.id=m.doctor join directory.facilities df on df.owner_id=d.id where m.facility=f.id and m.active and d.verified and not d.disabled and d.sandbox=o.sandbox) as doctors,o.kind,o.specialty from directory.facilities f join identity.accounts o on f.owner_id=o.id where o.verified and not o.disabled and not exists(select 1 from identity.staff z where z.account=o.id and z.kind='doctor') and o.sandbox=$1 and ($2::uuid is null or f.owner_id=$2) order by f.name limit 500`,
         [a.sandbox, ownerOnly ? a.id : null],
       )
     ).rows;
-    const slots = (
-      await db.query(
-        "select s.id,s.starts,s.fee,s.facility,d.name,d.specialty " +
-          available +
-          " and o.sandbox=$1 and ($2::uuid is null or f.owner_id=$2) order by s.starts limit 1000",
-        [a.sandbox, ownerOnly ? a.id : null],
-      )
-    ).rows;
+    const slots =
+      a.kind === "patient"
+        ? []
+        : (
+            await db.query(
+              "select s.id,s.starts,s.fee,s.facility,d.name,d.specialty " +
+                available +
+                " and o.sandbox=$1 and ($2::uuid is null or f.owner_id=$2) order by s.starts limit 1000",
+              [a.sandbox, ownerOnly ? a.id : null],
+            )
+          ).rows;
     return { facilities, slots };
   }
   @Get("team") async team(@Req() r: any) {
@@ -145,7 +148,7 @@ class Directory {
     check(a.verified && ["clinic", "doctor", "hospital"].includes(a.kind));
     return (
       await db.query(
-        `select f.id,f.name,d.id doctor,d.name clinician,d.specialty,m.department,m.active from directory.memberships m join directory.facilities f on m.facility=f.id join identity.accounts d on d.id=m.doctor join identity.accounts o on o.id=f.owner_id where (d.id=$1 or f.owner_id=$1) and d.verified and not d.disabled and o.verified and not o.disabled`,
+        `select f.id,f.name,d.id doctor,d.name clinician,d.specialty,m.consultation,m.department,m.active from directory.memberships m join directory.facilities f on m.facility=f.id join identity.accounts d on d.id=m.doctor join identity.accounts o on o.id=f.owner_id where (d.id=$1 or f.owner_id=$1) and d.verified and not d.disabled and o.verified and not o.disabled`,
         [a.id],
       )
     ).rows;
@@ -199,18 +202,13 @@ class Directory {
             ).rowCount,
           );
           break;
-        case "beds":
-          check(
-            a.kind === "hospital" &&
-              Number.isInteger(b.beds) &&
-              b.beds >= 0 &&
-              b.beds <= 100000,
-          );
+        case "price":
+          check(Number.isInteger(b.fee) && b.fee >= 0 && b.fee <= 1000000);
           check(
             (
               await c.query(
-                "update directory.facilities set beds=$1,updated=now() where id=$2 and owner_id=$3",
-                [b.beds, id, a.id],
+                "update directory.memberships m set consultation=$1 from directory.facilities f where m.facility=f.id and f.owner_id=$2 and m.facility=$3 and m.doctor=$4 and m.active",
+                [b.fee, a.id, id, uuid(b.doctor)],
               )
             ).rowCount,
           );

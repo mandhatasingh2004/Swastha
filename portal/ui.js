@@ -21,17 +21,14 @@ const roles = {
   clinic: ["Clinic", "Doctors and appointments"],
   lab: ["Diagnostic lab", "Test requests and reports"],
   pharmacy: ["Pharmacy", "Review medicine requests"],
+  reception: ["Reception", "Visit queue and wards"],
+  nurse: ["Nurse", "Hospital staff"],
   head: ["Hospital head", "Read-only operations and revenue"],
   admin: ["Platform reviewer", "Review provider applications"],
 };
 const paths = [
   ["Book appointment", "Search by doctor, location or specialty", "book", 0],
-  [
-    "Hospitals & clinics",
-    "Check facilities and bed updates",
-    "find/hospital",
-    2,
-  ],
+  ["Hospitals", "Check facilities and bed updates", "find/hospital", 2],
   ["Lab tests", "Send a doctor’s request to a lab", "orders", 1],
   ["Medicines", "Choose a pharmacy for a medicine request", "orders", 3],
   ["My records", "Visit notes, PDFs and sharing permissions", "records", 6],
@@ -159,6 +156,8 @@ const canOrder = () =>
   ["patient", "doctor", "lab", "pharmacy"].includes(me?.kind);
 function header(page) {
   let items = me ? [["dashboard", "Home"]] : [];
+  if (["hospital", "reception", "head"].includes(me?.kind))
+    items.push(["overview", me.kind === "reception" ? "Beds" : "Overview"]);
   if (orgAdmin()) items.push(["staff", "Staff"]);
   if (me?.kind === "head" || me?.kind === "admin")
     items.push(["finance", "Finance"]);
@@ -169,7 +168,7 @@ function header(page) {
   if (me?.kind === "doctor") items.push(["records", "Patient records"]);
   if (!me) items.push(["services", "Services"], ["join", "For providers"]);
   else if (me.verified) {
-    if (me.kind === "patient" || clinic())
+    if (["patient", "reception", "clinic", "doctor"].includes(me.kind))
       items.push(["visits", "Appointments"]);
     if (canOrder())
       items.push([
@@ -277,15 +276,18 @@ function ownerSetup() {
     });
 }
 function auth(reg, kind, admin = false) {
-  const pick = reg && !roles[kind],
+  const pick = reg && !Object.hasOwn(roles, kind),
     provider = kind === "provider";
   if (kind === "admin") return go("login");
+  if (reg && ["head", "nurse", "reception"].includes(kind))
+    return go("staff-join");
   work.innerHTML = `<div class="auth"><aside>${heading(reg ? (pick ? "Join Swastha." : roles[kind][0] + " registration") : admin ? "Administrator sign in" : "Welcome back.", reg ? (pick ? "Choose the account that fits your work or care." : "Access starts after an independent identity check. " + (kind === "patient" ? "You control who can read your notes." : "We review provider details before publishing your listing.")) : "Sign in with your registered email. Your account opens the right workspace automatically.")}<img src="care.webp" alt=""></aside><div class="card">${
     pick
       ? `<h3>Choose your role</h3><div class="grid">${Object.entries(roles)
           .filter(
             ([k]) =>
-              !["admin", "head"].includes(k) && (!provider || k !== "patient"),
+              !["admin", "head", "reception", "nurse"].includes(k) &&
+              (!provider || k !== "patient"),
           )
           .map(([k, [n, d]]) =>
             link("register/" + k, n + " ↗<small>" + d + "</small>", "role"),
@@ -515,140 +517,444 @@ function bindListing(form) {
       await change("listing", b);
     });
 }
-function requestSlot(s, f) {
-  confirmAction(
-    "Request appointment",
-    s.name +
-      " at " +
-      f.name +
-      "\n" +
-      f.address +
-      ", " +
-      f.city +
-      "\n" +
-      date(s.starts) +
-      " · 30 minutes · ₹" +
-      s.fee +
-      "\nThe practice must confirm. Pay at the practice.",
-    () => change("book", { id: s.id }, "visits"),
-    "Request appointment",
+const attachmentInput =
+  '<label>Attach original PDF · up to 4 MB<input name="file" type="file" accept="application/pdf"></label>';
+async function clinicalOrder(b, data, dest) {
+  let pdf;
+  if (b.file?.size) {
+    if (b.file.size > 4194304) throw Error("Choose a PDF up to 4 MB.");
+    pdf = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.split(",")[1]);
+      reader.onerror = () => reject(Error("Cannot read the file"));
+      reader.readAsDataURL(b.file);
+    });
+  }
+  return change("order", { ...data, pdf }, dest);
+}
+const categories = [
+  ["hospital", "Hospitals", "Explore departments & beds"],
+  ["clinic", "Clinics", "Browse specialist teams"],
+  ["doctor", "Doctors", "Visit an independent practice"],
+];
+const todayIST = (n = 0) =>
+  new Date(Date.now() + 19800000 + n * 86400000).toISOString().slice(0, 10);
+const wards = (f) =>
+  Object.entries(f.wards || {})
+    .map(([name, w]) => name + " " + w.free + "/" + w.capacity)
+    .join(" · ");
+let nearby = null,
+  careQuery = "",
+  careKind = "";
+function askDate(f, d) {
+  modal(
+    "Request a visit",
+    "<p>" +
+      esc(
+        [d.name, d.specialty, f.name, "₹" + d.fee].filter(Boolean).join(" · "),
+      ) +
+      "</p>" +
+      input(
+        "day",
+        "Preferred date · India",
+        "date",
+        'min="' + todayIST() + '" max="' + todayIST(90) + '"',
+      ) +
+      "<p>Your provider will assign a time. Check Appointments for confirmation before travelling.</p>",
+    (b) =>
+      change(
+        "book",
+        { day: b.day, facility: f.id, doctor: d.id },
+        "visits/requested",
+      ),
+    "Send request",
   );
 }
-function slotButton(s, f) {
-  return btn(
-    esc(
-      "Book · " +
-        s.name +
-        " · " +
-        s.specialty +
-        " · " +
-        date(s.starts) +
-        " · ₹" +
-        s.fee,
-    ),
-    () => requestSlot(s, f),
-  );
-}
-async function booking() {
-  const directory = await api("directory");
-  const facilities = new Map(directory.facilities.map((f) => [f.id, f]));
-  const available = directory.slots.filter((s) => facilities.has(s.facility));
-  const intro =
-    heading(
-      "Book appointment",
-      "Choose a doctor and a 30-minute slot. Times use your device time zone.",
-    ) +
-    '<div class="row">' +
-    link("visits", "My appointments", "secondary") +
-    link("find", "All providers", "secondary") +
-    "</div>";
-  if (!available.length)
+async function finder(page, section) {
+  const category = categories.find((x) => x[0] === section);
+  if (page !== "place" && !category)
     return (
-      intro +
-      panel(
-        "No bookable times right now",
-        facilities.size
-          ? "Practices have no open appointment slots. Check provider contact details or try again later."
-          : "No approved providers have listed their practice here yet. Only verified practices appear.",
-        btn("Refresh availability", () => render()),
-      )
+      heading("Find care", "Where would you like to start?") +
+      '<div class="choices">' +
+      categories
+        .map(([k, label, d], i) =>
+          link(
+            "find/" + k,
+            '<span class="cover" style="background-position:' +
+              i * 50 +
+              '% center"></span><span class="choiceText"><strong>' +
+              label +
+              " ↗</strong><small>" +
+              d +
+              "</small></span>",
+            "choice",
+          ),
+        )
+        .join("") +
+      "</div>"
     );
-  const day = (s) => {
-    const d = new Date(s.starts);
-    return [
-      d.getFullYear(),
-      String(d.getMonth() + 1).padStart(2, "0"),
-      String(d.getDate()).padStart(2, "0"),
-    ].join("-");
-  };
+  const { facilities } = await api("directory");
+  if (page !== "place") {
+    if (careKind !== section) careQuery = "";
+    careKind = section;
+    return (
+      link("find", "← Find care", "secondary") +
+      heading(
+        category[1],
+        "Search by name, neighbourhood, city or specialty.",
+      ) +
+      '<div class="carebar"><input type="search" id="careSearch" aria-label="Search providers" placeholder="Search ' +
+      category[1].toLowerCase() +
+      '…" value="' +
+      esc(careQuery) +
+      '">' +
+      btn(
+        "◎ Near me",
+        () =>
+          locate((p) => {
+            if ($("#careSearch") && me?.kind === "patient") {
+              nearby = p;
+              sortCare();
+            }
+          }),
+        "primary",
+      ) +
+      btn("Reset", () => {
+        nearby = null;
+        $("#careSearch").value = "";
+        sortCare();
+      }) +
+      '</div><p id="careCount" aria-live="polite"></p><div class="places">' +
+      facilities
+        .filter((f) => f.kind === section)
+        .map((f) => {
+          const words = [
+            f.name,
+            f.address,
+            f.city,
+            f.specialty,
+            f.departments,
+            ...f.doctors.flatMap((d) => [d.name, d.department, d.specialty]),
+          ].join(" ");
+          return (
+            '<a class="facility" href="#place/' +
+            f.id +
+            '" data-terms="' +
+            esc(words.toLowerCase()) +
+            '" data-geo="' +
+            esc([f.lat, f.lng].join(",")) +
+            '">' +
+            facilityPhoto(f) +
+            '<div><span class="distance"></span>' +
+            tag(
+              section === "hospital" && f.beds != null
+                ? f.beds + " beds available"
+                : f.specialty || f.city,
+            ) +
+            "<h3>" +
+            esc(f.name) +
+            " ↗</h3><p>" +
+            esc([f.address, f.city].filter(Boolean).join(", ")) +
+            "</p><small>" +
+            esc(
+              section === "doctor"
+                ? f.doctors[0]?.fee != null
+                  ? "₹" + f.doctors[0].fee + " consultation"
+                  : "Fee pending"
+                : f.doctors.length +
+                    " doctors · " +
+                    (f.departments || f.hours || "See details"),
+            ) +
+            "</small></div></a>"
+          );
+        })
+        .join("") +
+      "</div>"
+    );
+  }
+  const [id, key] = section.split("~"),
+    f = facilities.find(
+      (x) => x.id === id && categories.some((c) => c[0] === x.kind),
+    );
+  if (!f) return panel("Provider unavailable", "", link("find", "Find care"));
+  const dept = (d) => d.department || d.specialty || "General";
+  const groups = [
+    ...new Set([
+      ...(f.departments || "")
+        .split(/[,;\n]/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+      ...f.doctors.map(dept),
+    ]),
+  ];
+  const selected = key ? decodeURIComponent(key) : "",
+    solo = f.kind === "doctor";
+  const doctors = f.doctors.filter((d) => !selected || dept(d) === selected);
+  const back = link(
+    selected ? "place/" + id : "find/" + f.kind,
+    "← " + esc(selected ? f.name : categories.find((c) => c[0] === f.kind)[1]),
+    "secondary",
+  );
+  const hero =
+    '<section class="providerHero">' +
+    facilityPhoto(f) +
+    "<div>" +
+    tag(f.specialty || roles[f.kind][0]) +
+    "<h2>" +
+    esc(f.name) +
+    "</h2><p>" +
+    esc([f.address, f.city].join(", ")) +
+    "</p><p>" +
+    esc([f.hours, f.contact].filter(Boolean).join(" · ")) +
+    "</p>" +
+    directions(f) +
+    "</div></section>";
   return (
-    intro +
-    '<div class="formgrid bookingFilters"><label>Doctor, specialty, city or practice<input id="bookSearch" type="search" placeholder="Search available appointments"></label><label>Appointment date<select id="bookDate"><option value="">All available dates</option>' +
-    Array.from(new Set(available.map(day)))
-      .map(
-        (d) =>
-          '<option value="' +
-          d +
-          '">' +
-          esc(
-            new Date(d + "T12:00:00").toLocaleDateString("en-IN", {
-              weekday: "short",
-              day: "numeric",
-              month: "long",
-              year: "numeric",
-            }),
-          ) +
-          "</option>",
-      )
-      .join("") +
-    '</select></label></div><p id="matches" role="status"></p><div id="times">' +
-    available
-      .map((s) => {
-        const f = facilities.get(s.facility);
-        return (
-          '<article class="timeRow" data-day="' +
-          day(s) +
-          '"><div>' +
-          tag(s.specialty) +
-          "<h3>" +
-          esc(s.name) +
-          "</h3><small>" +
-          esc(f.name + " · " + f.city) +
-          "</small></div><div><b>" +
-          esc(date(s.starts)) +
-          "</b><small>30 min · ₹" +
-          esc(s.fee) +
-          "</small></div>" +
-          btn("Book appointment", () => requestSlot(s, f), "primary") +
-          "</article>"
-        );
-      })
-      .join("") +
-    "</div>"
+    back +
+    (selected
+      ? heading(selected, f.name)
+      : hero +
+        (f.about ? "<p>" + esc(f.about) + "</p>" : "") +
+        (f.kind === "hospital"
+          ? panel(
+              f.beds == null ? "Beds not reported" : f.beds + " available beds",
+              wards(f) +
+                (f.updated ? " · Updated " + date(f.updated) : "") +
+                " · Check with reception before travelling.",
+            )
+          : "")) +
+    (!selected && !solo
+      ? '<h3>Departments</h3><div class="places">' +
+        (groups
+          .map((g) =>
+            link(
+              "place/" +
+                id +
+                "~" +
+                encodeURIComponent(g).replaceAll("~", "%7E"),
+              "<b>" +
+                esc(g) +
+                " ↗</b><small>" +
+                f.doctors.filter((d) => dept(d) === g).length +
+                " doctors</small>",
+              "role",
+            ),
+          )
+          .join("") || panel("No departments listed yet")) +
+        "</div>"
+      : '<div class="places">' +
+        (doctors
+          .map(
+            (d) =>
+              '<article class="card">' +
+              portrait(d.photo, d.name) +
+              "<h3>" +
+              esc(d.name) +
+              "</h3><p>" +
+              esc(d.specialty || dept(d)) +
+              "</p>" +
+              (d.fee == null
+                ? tag("Fee pending")
+                : "<p>₹" +
+                  d.fee +
+                  " consultation</p>" +
+                  btn("Request a date", () => askDate(f, d), "primary")) +
+              "</article>",
+          )
+          .join("") || panel("No doctors listed here yet")) +
+        "</div>")
   );
 }
-function bindBooking() {
-  const filter = () => {
-    const date = $("#bookDate").value,
-      term = $("#bookSearch").value.toLowerCase().trim();
-    let found = 0;
-    for (const row of document.querySelectorAll(".timeRow")) {
-      row.hidden = !!(
-        (date && row.dataset.day !== date) ||
-        !row.textContent.toLowerCase().includes(term)
-      );
-      if (!row.hidden) found++;
+function facilityPhoto(f) {
+  return f.pictured
+    ? '<img loading="lazy" class="facilityImg" src="/api/photos/' +
+        f.id +
+        '" alt="' +
+        esc(f.name) +
+        '">'
+    : '<span class="facilityImg monofill">' +
+        esc(f.name.slice(0, 1)) +
+        "</span>";
+}
+function sortCare() {
+  careQuery = $("#careSearch").value;
+  let count = 0,
+    mapped = 0;
+  const root = $(".places"),
+    rad = Math.PI / 180;
+  for (const card of [...root.children]) {
+    card.hidden = !careQuery
+      .trim()
+      .toLowerCase()
+      .split(/\s+/)
+      .every((t) => card.dataset.terms.includes(t));
+    if (!card.hidden) count++;
+    let km = Infinity;
+    if (nearby && card.dataset.geo !== ",") {
+      const [lat, lng] = card.dataset.geo.split(",").map(Number);
+      km =
+        12742 *
+        Math.asin(
+          Math.sqrt(
+            Math.min(
+              1,
+              Math.sin(((lat - nearby.latitude) * rad) / 2) ** 2 +
+                Math.cos(lat * rad) *
+                  Math.cos(nearby.latitude * rad) *
+                  Math.sin(((lng - nearby.longitude) * rad) / 2) ** 2,
+            ),
+          ),
+        );
+      if (!card.hidden) mapped++;
     }
-    $("#matches").textContent = found
-      ? found + " open times"
-      : "No matches. Change the date or search term.";
-  };
-  $("#bookDate").onchange = $("#bookSearch").oninput = filter;
-  filter();
+    card.querySelector(".distance").textContent = isFinite(km)
+      ? km.toFixed(1) + " km"
+      : "";
+    card.km = km;
+  }
+  root.append(
+    ...[...root.children].sort(
+      (a, b) => a.km - b.km || a.dataset.terms.localeCompare(b.dataset.terms),
+    ),
+  );
+  $("#careCount").textContent = count
+    ? count +
+      " found" +
+      (nearby
+        ? " · " + mapped + " mapped, nearest first · straight-line distance"
+        : "")
+    : "No matches. Clear the search or try another category.";
+}
+const deskRole = () =>
+  ["clinic", "reception"].includes(me.kind) ||
+  (me.kind === "doctor" && !me.parent);
+async function overview() {
+  const f = await api("overview"),
+    desk = me.kind === "reception";
+  function editBeds() {
+    const names = ["General", "ICU", "Paediatric", "Private"];
+    modal(
+      "Ward availability",
+      names
+        .map(
+          (k) =>
+            '<div class="formgrid">' +
+            ["free", "capacity"]
+              .map((v) =>
+                input(
+                  k + v,
+                  k + " · " + v,
+                  "number",
+                  'min="0" max="25000" value="' +
+                    (f.wards?.[k]?.[v] ?? 0) +
+                    '"',
+                ),
+              )
+              .join("") +
+            "</div>",
+        )
+        .join(""),
+      (b) =>
+        change(
+          "beds",
+          Object.fromEntries(
+            names.map((k) => [
+              k,
+              { free: +b[k + "free"], capacity: +b[k + "capacity"] },
+            ]),
+          ),
+        ),
+      "Publish counts",
+    );
+  }
+  return (
+    heading(
+      f.name,
+      desk ? "Reception · ward availability" : "Hospital overview",
+    ) +
+    (desk
+      ? link("visits", "Appointment queue", "primary")
+      : '<div class="places">' +
+        [
+          ["Doctors", f.doctors],
+          ["Nurses", f.nurses],
+          ["Patients with visits", f.patients],
+          ["Pending requests", f.waiting],
+        ]
+          .map(([label, n]) => panel(n, label))
+          .join("") +
+        "</div>" +
+        link("finance", "Revenue & receipts", "primary")) +
+    panel(
+      f.beds == null ? "Beds not reported" : f.beds + " beds available",
+      wards(f) + (f.updated ? " · Updated " + date(f.updated) : ""),
+      desk ? btn("Update beds", editBeds) : "",
+    )
+  );
+}
+function requestPanel(v) {
+  const { id } = v,
+    patient = me.kind === "patient";
+  const cancel = patient ? "cancelled" : "declined",
+    label = patient ? "Cancel request" : "Decline";
+  return panel(
+    patient ? v.doctor : v.patient + " · " + v.patient_code,
+    [
+      v.day + " · Preferred date (IST)",
+      patient ? v.facility : v.doctor,
+      "₹" + v.fee,
+      v.state === "pending"
+        ? patient
+          ? "Waiting for provider confirmation"
+          : v.suggested
+            ? "Suggested " + v.suggested + " IST"
+            : "No suggested time"
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    v.state === "pending"
+      ? (!patient
+          ? btn(
+              "Assign time",
+              () =>
+                modal(
+                  "Confirm visit",
+                  "<p>" +
+                    esc([v.patient, v.doctor, v.day].join(" · ")) +
+                    "</p>" +
+                    input(
+                      "time",
+                      "Time in India · 30 minute intervals",
+                      "time",
+                      'step="1800" value="' + (v.suggested || "") + '"',
+                    ) +
+                    "<p>Check the doctor’s hours. Suggestions use availability and past visit times.</p>",
+                  (b) =>
+                    change(
+                      "allocate",
+                      { id, action: "assigned", time: b.time },
+                      "visits/confirmed",
+                    ),
+                  "Confirm time",
+                ),
+              "primary",
+            )
+          : "") +
+          btn(label, () =>
+            confirmAction(label + "?", v.day, () =>
+              change("allocate", { id, action: cancel }),
+            ),
+          )
+      : "",
+    v.state === "pending" ? "Awaiting time" : v.state,
+  );
 }
 const orgAdmin = () => ["hospital", "clinic"].includes(me?.kind);
 const financial = () =>
-  me && me.kind !== "patient" && !(me.kind === "doctor" && me.parent);
+  me &&
+  !["patient", "reception", "nurse"].includes(me.kind) &&
+  !(me.kind === "doctor" && me.parent);
 function activation() {
   if (me) return go("dashboard");
   work.innerHTML =
@@ -695,7 +1001,7 @@ async function staffPage() {
     const form =
       '<label>Access<select name="kind"><option value="doctor">Doctor</option>' +
       (me.kind === "hospital"
-        ? '<option value="lab">Hospital laboratory</option><option value="pharmacy">Hospital pharmacy</option><option value="head">Hospital head · read only</option>'
+        ? '<option value="lab">Hospital laboratory</option><option value="pharmacy">Hospital pharmacy</option><option value="reception">Reception</option><option value="nurse">Nurse</option><option value="head">Hospital head · read only</option>'
         : "") +
       "</select></label>" +
       input("email", "New staff email", "email") +
@@ -824,16 +1130,102 @@ async function checkout(id) {
 }
 
 function bindGuide() {
-  const form = $("#guide");
+  const form = $("#guide"),
+    out = $("#suggestions");
+  let context = "";
   form.onsubmit = (e) =>
     submitForm(e, async (b) => {
       const rows = await api("guide", b);
       if (!form.isConnected) return;
-      $("#suggestions").innerHTML =
-        rows
-          .map((x) => link(x.page, esc(x.label) + " ↗", "secondary"))
-          .join("") ||
-        "<p>Try a service name such as appointments or reports.</p>";
+      const q = b.query.toLowerCase(),
+        cat = categories.find(([k]) => q.includes(k));
+      const intent = rows[0]?.page;
+      const links = rows
+        .map((x) => link(x.page, esc(x.label) + " ↗", "secondary"))
+        .join("");
+      if (me.kind !== "patient" || intent === "emergency") {
+        out.innerHTML = links || "Try a service name.";
+        return;
+      }
+      const followUp = !intent && context;
+      if (cat || followUp || ["book", "find"].includes(intent)) {
+        const directory = await api("directory");
+        if (!form.isConnected) return;
+        context = cat?.[0] || context;
+        const parts = q.match(/[\p{L}\p{M}0-9]+/gu) || [];
+        const matches = directory.facilities
+          .filter(
+            (f) =>
+              categories.some(([k]) => k === f.kind) &&
+              (!context || f.kind === context),
+          )
+          .map((f) => {
+            const name = [
+              f.name,
+              f.city,
+              f.address,
+              f.departments,
+              ...f.doctors.flatMap((d) => [d.name, d.specialty, d.department]),
+            ]
+              .join(" ")
+              .toLowerCase();
+            return {
+              f,
+              score: parts.filter(
+                (x) =>
+                  x.length >= 3 &&
+                  name.includes(x) &&
+                  ![
+                    "the",
+                    "and",
+                    "hospital",
+                    "clinic",
+                    "doctor",
+                    "near",
+                  ].includes(x),
+              ).length,
+            };
+          })
+          .filter((x) => x.score)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 3);
+        out.innerHTML =
+          "<p>" +
+          (matches.length
+            ? "Open a match to choose a doctor and request a date."
+            : context
+              ? "Type a city, practice or specialty next, or open the directory and choose Near me."
+              : "Start with a hospital, clinic or doctor. You can include a city or specialty.") +
+          "</p>" +
+          matches
+            .map(({ f }) =>
+              link("place/" + f.id, esc(f.name + " · " + f.city), "secondary"),
+            )
+            .join("") +
+          categories
+            .filter(([k]) => !context || k === context)
+            .map(([k, n]) => link("find/" + k, n + " ↗", "primary"))
+            .join("");
+      } else {
+        context = "";
+        const copy = {
+          visits:
+            "Your provider sets the time. Check Appointments for confirmation or cancel a pending request there.",
+          records:
+            "Open My records to find reports, prescriptions and receipts. Sharing is controlled in Appointments.",
+          orders:
+            "Choose an order from your doctor. You can request delivery with an attached prescription.",
+          profile:
+            "Your patient ID, phone number and blood group are in My profile.",
+        };
+        out.innerHTML =
+          "<p>" +
+          (copy[intent] ||
+            "I can help with bookings, reports, orders and your account.") +
+          "</p>" +
+          links;
+      }
+      form.reset();
     });
 }
 function emergencyPanel() {
@@ -884,22 +1276,34 @@ function dashboard() {
     cards.push(
       link(path, "<b>" + title + " ↗</b><small>" + detail + "</small>", "role"),
     );
+  if (["hospital", "head", "reception"].includes(k))
+    add(
+      "overview",
+      k === "reception" ? "Ward availability" : "Hospital overview",
+      "Capacity and hospital activity",
+    );
   const main =
-    k === "head"
-      ? ["finance", "Hospital overview"]
-      : patient
-        ? ["book", "Book appointment"]
-        : clinic()
-          ? ["visits", "Appointments"]
-          : k === "admin"
-            ? ["review", "Review registrations"]
-            : k === "lab"
-              ? ["orders", "Lab bookings"]
-              : ["orders", "Medicine orders"];
+    k === "hospital"
+      ? ["overview", "Hospital overview"]
+      : k === "reception"
+        ? ["visits", "Reception queue"]
+        : k === "nurse"
+          ? ["profile", "Staff profile"]
+          : k === "head"
+            ? ["finance", "Hospital overview"]
+            : patient
+              ? ["book", "Book appointment"]
+              : clinic()
+                ? ["visits", "Appointments"]
+                : k === "admin"
+                  ? ["review", "Review registrations"]
+                  : k === "lab"
+                    ? ["orders", "Lab bookings"]
+                    : ["orders", "Medicine orders"];
   const secondary = patient
     ? ["visits", "My appointments"]
     : clinic()
-      ? ["practice", me.parent ? "My practice" : "Manage schedule"]
+      ? ["practice", me.parent ? "My practice" : "Team & fees"]
       : ["profile", "My profile"];
   if (patient) {
     add(
@@ -917,15 +1321,16 @@ function dashboard() {
     add("emergency", "Emergency", "Call 112 in India");
   }
   if (clinic() && !(doctor && me.parent)) {
-    add(
-      "visits/requested",
-      "Appointment requests",
-      "Review requests awaiting confirmation",
-    );
+    if (k !== "hospital")
+      add(
+        "visits/requested",
+        "Appointment requests",
+        "Review requests awaiting confirmation",
+      );
     add(
       "practice/team",
-      "Doctors & schedules",
-      "Team, departments and appointment slots",
+      "Doctors & fees",
+      "Teams, departments and consultation fees",
     );
     add(
       "practice",
@@ -983,9 +1388,13 @@ function dashboard() {
     '<div class="row">' +
     link(main[0], main[1], "primary") +
     link(secondary[0], secondary[1], "secondary") +
-    '<\/div></section><form class="card" id="guide"><label>Service finder · AI navigation<input name="query" type="search" required maxlength="160" placeholder="Try “appointment book” or “reports”"></label><small>Use service names only. No medical details. Suggestions run on Swastha and never diagnose or submit an action.</small>' +
-    err +
-    '<div class="row"><button class="action">Find a service</button><div class="row" id="suggestions" aria-live="polite"></div></div></form><div class="grid hub">' +
+    "</div></section>" +
+    (patient
+      ? ""
+      : '<form class="card" id="guide"><label>Service finder · AI navigation<input name="query" type="search" required maxlength="160" placeholder="Try “appointment book” or “reports”"></label><small>Use service names only. No medical details. Suggestions run on Swastha and never diagnose or submit an action.</small>' +
+        err +
+        '<div class="row"><button class="action">Find a service</button><div class="row" id="suggestions" aria-live="polite"></div></div></form>') +
+    '<div class="grid hub">' +
     cards.join("") +
     "</div>"
   );
@@ -1064,10 +1473,7 @@ async function search(kind, version) {
       dir.facilities
         .slice()
         .sort((a, b) => distance(a) - distance(b))
-        .filter(
-          (f) =>
-            me.kind === "patient" || ["hospital", "clinic"].includes(f.kind),
-        )
+        .filter((f) => ["hospital", "clinic"].includes(f.kind))
         .map((f) => {
           if ((kind && f.kind !== kind) || !f.city.toLowerCase().includes(city))
             return "";
@@ -1096,7 +1502,7 @@ async function search(kind, version) {
           let a = services
             ? link("orders", "View doctor requests", "secondary")
             : me.kind === "patient"
-              ? times.map((s) => slotButton(s, f)).join("")
+              ? ""
               : "";
           if (
             me?.kind === "doctor" &&
@@ -1134,10 +1540,16 @@ async function workspace(page, section) {
   const k = me.kind,
     doctor = k === "doctor",
     patient = k === "patient";
-  if (page === "book" && patient) return booking();
+  if (patient && ["find", "book", "place"].includes(page))
+    return finder(page, section);
+  if (page === "overview" && ["hospital", "head", "reception"].includes(k))
+    return overview();
   if (page === "staff" && orgAdmin()) return staffPage();
   if (page === "finance" && financial()) return finance();
-  if (page === "dashboard") return dashboard();
+  if (page === "dashboard")
+    return (
+      dashboard() + (["hospital", "head"].includes(k) ? await overview() : "")
+    );
   if (page === "listing" && me.facility) return listingEditor();
   if (page === "records" && (doctor || patient)) {
     const { visits, requests, documents } = await api("records");
@@ -1198,7 +1610,14 @@ async function workspace(page, section) {
           panel(
             title,
             (doctor ? owner + "\n" : "") + date(time) + " · " + details,
-            '<a class="secondary" href="/api/records/' +
+            (type === "file"
+              ? ""
+              : '<a class="secondary" target="_blank" rel="noopener" href="/api/records/' +
+                type +
+                "/" +
+                esc(x.id) +
+                '?view=1">View PDF ↗</a>') +
+              '<a class="secondary" href="/api/records/' +
               type +
               "/" +
               esc(x.id) +
@@ -1324,6 +1743,8 @@ async function workspace(page, section) {
       item("Registered name", me.name) +
       item("Sign-in email", info.email) +
       item("Patient ID", me.patient_code) +
+      item("Phone", info.phone) +
+      item("Blood group · self-reported", info.blood) +
       item("Specialty", me.specialty) +
       item("Registration", info.registration) +
       item(
@@ -1341,7 +1762,21 @@ async function workspace(page, section) {
       edit("phone", "Phone number", "tel") +
       edit("city", "City") +
       (patient
-        ? edit(
+        ? '<label>Blood group · self-reported<select name="blood">' +
+          ["", "A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
+            .map(
+              (x) =>
+                '<option value="' +
+                x +
+                '" ' +
+                (info.blood === x ? "selected" : "") +
+                ">" +
+                (x || "Unknown") +
+                "</option>",
+            )
+            .join("") +
+          "</select></label>" +
+          edit(
             "birthday",
             "Date of birth",
             "date",
@@ -1404,8 +1839,18 @@ async function workspace(page, section) {
         .join("") || panel("Queue clear", "No pending applications."))
     );
   }
-  if (page === "visits" && (clinic() || patient)) {
-    const list = await api("visits");
+  if (page === "visits" && (patient || doctor || deskRole())) {
+    const [confirmed, requests] = await Promise.all([
+      api("visits"),
+      patient || deskRole() ? api("requests") : [],
+    ]);
+    const list = [
+      ...requests.map((v) => ({
+        ...v,
+        status: v.state === "pending" ? "requested" : v.state,
+      })),
+      ...confirmed,
+    ];
     return (
       heading(
         "Appointments",
@@ -1414,7 +1859,9 @@ async function workspace(page, section) {
       '<div class="row">' +
       (patient
         ? link("book", "Book appointment", "primary")
-        : link("practice", "Manage schedule", "primary")) +
+        : k === "reception"
+          ? link("overview", "Bed availability", "primary")
+          : link("practice", "Practice", "primary")) +
       btn("Refresh", () => render(true)) +
       "</div>" +
       '<div class="tabs">' +
@@ -1450,8 +1897,25 @@ async function workspace(page, section) {
           );
         })
         .map((v) => {
+          if (v.state) return requestPanel(v);
           let buttons = "";
           const id = v.id;
+          if (
+            deskRole() &&
+            v.ownPractice &&
+            ["completed", "confirmed"].includes(v.status) &&
+            v.attendance !== "Seen" &&
+            new Date(+new Date(v.starts) + 19800000)
+              .toISOString()
+              .slice(0, 10) <= todayIST()
+          ) {
+            const status = v.attendance ? "Seen" : "Checked in";
+            buttons += btn("Mark " + status, () =>
+              confirmAction(status + "?", v.patient, () =>
+                change("arrival", { id, status }),
+              ),
+            );
+          }
           const act = (s, a, d) =>
             btn(s, () =>
               confirmAction(s + "?", d || date(v.starts), () =>
@@ -1460,7 +1924,7 @@ async function workspace(page, section) {
             );
           if (patient && ["requested", "confirmed"].includes(v.status))
             buttons += act("Cancel visit", "cancelled");
-          if (clinic() && v.ownPractice && v.status === "requested")
+          if (deskRole() && v.ownPractice && v.status === "requested")
             buttons +=
               act("Confirm visit", "confirmed") + act("Decline", "declined");
           if (patient && ["confirmed", "completed"].includes(v.status))
@@ -1500,11 +1964,15 @@ async function workspace(page, section) {
                   () =>
                     modal(
                       "New request",
-                      '<p>This is not a signed prescription.</p><label>Instructions<textarea name="details" required maxlength="1800"></textarea></label>',
+                      (kind === "pharmacy"
+                        ? "<p>Attach a signed prescription for home delivery. The patient can share it with their selected pharmacy.</p>" +
+                          attachmentInput
+                        : "") +
+                        '<label>Instructions<textarea name="details" required maxlength="1800"></textarea></label>',
                       (b) =>
-                        change(
-                          "order",
-                          { id, kind, action: "issue", ...b },
+                        clinicalOrder(
+                          b,
+                          { id, kind, action: "issue", details: b.details },
                           "orders",
                         ),
                     ),
@@ -1512,7 +1980,7 @@ async function workspace(page, section) {
             if (
               !v.paid &&
               v.online &&
-              (patient || (v.ownPractice && v.checkout))
+              (patient || (v.ownPractice && k !== "reception" && v.checkout))
             )
               buttons += btn(v.checkout ? "Check payment" : "Pay online", () =>
                 checkout(id),
@@ -1544,7 +2012,7 @@ async function workspace(page, section) {
                 ? "\nAwaiting patient consent"
                 : ""),
             buttons + (patient ? directions(v) : ""),
-            v.status,
+            [v.status, v.attendance].filter(Boolean).join(" · "),
           );
         })
         .join("") ||
@@ -1555,7 +2023,9 @@ async function workspace(page, section) {
             : "New requests and appointments appear here.",
           patient
             ? link("find", "Find care", "primary")
-            : link("practice", "Manage practice", "primary"),
+            : k === "reception"
+              ? ""
+              : link("practice", "Manage practice", "primary"),
         ))
     );
   }
@@ -1563,7 +2033,7 @@ async function workspace(page, section) {
     const [members, d, rev] = await Promise.all([
       api("team"),
       api("directory"),
-      api("revenue"),
+      me.parent && doctor ? null : api("revenue"),
     ]);
     if (me.parent && doctor)
       return (
@@ -1589,25 +2059,7 @@ async function workspace(page, section) {
       panel(
         "₹" + rev.collected + " collected",
         rev.receipts + " offline receipts · Your own practice",
-        k === "hospital"
-          ? btn("Update beds", () =>
-              modal(
-                "Bed availability",
-                input(
-                  "beds",
-                  "Available beds",
-                  "number",
-                  'min="0" max="100000"',
-                ),
-                (b) =>
-                  change("manage", {
-                    id: me.facility,
-                    beds: +b.beds,
-                    action: "beds",
-                  }),
-              ),
-            )
-          : "",
+        k === "hospital" ? link("overview", "View beds", "secondary") : "",
         own?.beds != null ? own.beds + " beds available" : "Collections",
       ) +
       '<h3 id="clinicalTeam">Clinical team</h3>' +
@@ -1645,26 +2097,50 @@ async function workspace(page, section) {
                             "Save department",
                           ),
                       )) +
-                  btn("Publish a slot", () =>
-                    modal(
-                      "New 30-minute slot",
-                      hour +
+                  btn(
+                    m.consultation == null
+                      ? "Set consultation fee"
+                      : "Change fee · ₹" + m.consultation,
+                    () =>
+                      modal(
+                        "Consultation fee",
                         input(
                           "fee",
-                          "Visit fee in ₹",
+                          "Fee in ₹",
                           "number",
                           'min="0" max="1000000"',
                         ),
-                      (b) =>
-                        change("manage", {
-                          id: m.id,
-                          doctor: m.doctor,
-                          starts: new Date(b.starts).toISOString(),
-                          fee: +b.fee,
-                          action: "publish",
-                        }),
-                    ),
-                  )
+                        (b) =>
+                          change("manage", {
+                            action: "price",
+                            doctor: m.doctor,
+                            id: m.id,
+                            fee: +b.fee,
+                          }),
+                      ),
+                  ) +
+                  (k === "hospital"
+                    ? ""
+                    : btn("Publish a slot", () =>
+                        modal(
+                          "New 30-minute slot",
+                          hour +
+                            input(
+                              "fee",
+                              "Visit fee in ₹",
+                              "number",
+                              'min="0" max="1000000"',
+                            ),
+                          (b) =>
+                            change("manage", {
+                              id: m.id,
+                              doctor: m.doctor,
+                              starts: new Date(b.starts).toISOString(),
+                              fee: +b.fee,
+                              action: "publish",
+                            }),
+                        ),
+                      ))
                 : btn("Decline", () =>
                     confirmAction("Decline application?", m.clinician, () =>
                       change("manage", {
@@ -1737,7 +2213,7 @@ async function workspace(page, section) {
               ? btn("Choose provider", () =>
                   modal(
                     "Send request",
-                    '<label>Share these instructions and your name with<select name="provider">' +
+                    '<label>Share your name, instructions and any attached prescription with<select name="provider">' +
                       opts
                         .map(
                           (x) =>
@@ -1748,7 +2224,10 @@ async function workspace(page, section) {
                             "</option>",
                         )
                         .join("") +
-                      "</select></label>",
+                      "</select></label>" +
+                      (q.kind === "pharmacy" && q.attachment
+                        ? '<label>Home delivery · optional<textarea name="delivery" maxlength="360" placeholder="Full address, PIN and contact number"></textarea></label><small>Leave blank for pickup. The selected pharmacy must confirm delivery and charges.</small>'
+                        : ""),
                     (b) => change("order", { id, action: "send", ...b }),
                     "Send",
                   ),
@@ -1782,8 +2261,14 @@ async function workspace(page, section) {
             a = btn("Complete", () =>
               modal(
                 "Complete request",
-                '<label>Result or fulfillment note<textarea required name="result" maxlength="4000"></textarea></label>',
-                (b) => change("order", { id, action: "complete", ...b }),
+                '<label>Result or fulfillment note<textarea required name="result" maxlength="4000"></textarea></label>' +
+                  (k === "lab" ? attachmentInput : ""),
+                (b) =>
+                  clinicalOrder(b, {
+                    id,
+                    action: "complete",
+                    result: b.result,
+                  }),
               ),
             );
           if (q.state === "complete" && q.kind === k && !q.paid_at)
@@ -1801,6 +2286,19 @@ async function workspace(page, section) {
                 "Confirm receipt",
               ),
             );
+          if (
+            q.attachment &&
+            (patient || doctor || (k === "pharmacy" && q.state !== "declined"))
+          )
+            a +=
+              '<a class="secondary" download href="/api/records/file/' +
+              esc(q.attachment) +
+              '">' +
+              (q.kind === "lab" ? "Lab report" : "Prescription") +
+              " PDF ↓</a>";
+          if (patient && q.kind === "pharmacy" && !q.attachment)
+            a +=
+              "<small>Ask your doctor for an attached prescription to request home delivery.</small>";
           if (patient)
             a +=
               '<a class="secondary" download href="/api/records/order/' +
@@ -1811,6 +2309,7 @@ async function workspace(page, section) {
             [
               [q.patient, q.patient_code, q.doctor].filter(Boolean).join(" · "),
               q.details,
+              q.delivery ? "Delivery requested · " + q.delivery : "",
               q.destination,
               q.scheduled ? date(q.scheduled) : "",
               q.result,
@@ -1840,7 +2339,7 @@ async function workspace(page, section) {
 const publicText = {
   privacy: [
     "Privacy notice · draft",
-    "Use sample information during testing. Swastha stores optional private profile details, uploaded PDFs, account details, visit requests, sharing choices, clinical text and activity logs. Practice photos, addresses, map pins and public contact details appear in the directory. Nearby sorting uses your location on this device. Directions open Google Maps with the destination. Your assigned doctor needs your permission to access your note. A chosen lab or pharmacy receives your name and the relevant order. The service finder processes short navigation requests on our server. Avoid entering health data. Hospital administrators manage staff accounts. Hospital heads see operational and collection totals. A configured payment gateway receives the amount and a transaction reference. Downloaded files and records already sent to a provider are outside your sharing toggle. Contact the operator for access, correction and deletion requests. Retention periods and the grievance contact must be confirmed before clinical use.",
+    "Use sample information during testing. Location sorting runs on your device. A selected pharmacy can see the attached prescription and optional delivery details when you send a request. Swastha stores optional private profile details including self-reported blood group, uploaded PDFs, account details, visit requests, sharing choices, clinical text and activity logs. Practice photos, addresses, map pins and public contact details appear in the directory. Nearby sorting uses your location on this device. Directions open Google Maps with the destination. Your assigned doctor needs your permission to access your note. A chosen lab or pharmacy receives your name and the relevant order. The service finder processes short navigation requests on our server. Avoid entering health data. Hospital administrators manage staff accounts. Hospital heads see operational and collection totals. A configured payment gateway receives the amount and a transaction reference. Downloaded files and records already sent to a provider are outside your sharing toggle. Contact the operator for access, correction and deletion requests. Retention periods and the grievance contact must be confirmed before clinical use.",
   ],
   terms: [
     "Terms · draft",
@@ -1858,6 +2357,10 @@ async function render(keep = false) {
   let [page, kind] = location.hash.slice(1).split("/");
   page = page || "home";
   if (me && ["home", "services", "join"].includes(page)) page = "dashboard";
+  if (!me) {
+    nearby = null;
+    careQuery = "";
+  }
   header(page);
   const home = ["home", "join", "services"].includes(page);
   $("#home").hidden = !home;
@@ -1912,18 +2415,27 @@ async function render(keep = false) {
         : "";
       return go("login");
     }
-    if (
-      (page === "find" && me.kind === "patient") ||
-      (page === "affiliations" && me.kind === "doctor")
-    )
+    if (page === "affiliations" && me.kind === "doctor" && !me.parent)
       return await search(kind, v);
     const html = await workspace(page, kind);
     if (v !== epoch) return;
-    work.innerHTML = html;
+    work.innerHTML =
+      html +
+      (me.kind === "patient"
+        ? '<details class="ask"><summary>✦ AI booking help</summary><form id="guide"><strong>Care guide</strong><p>Choose a provider, select a doctor and request a date. Your provider confirms the time.</p><div id="suggestions" class="row" aria-live="polite">' +
+          link("find", "Find care", "secondary") +
+          link("visits", "My visits", "secondary") +
+          '</div><label>Service questions only<input required maxlength="160" name="query" placeholder="How do I book a clinic?"></label>' +
+          err +
+          '<button class="action">Ask guide ↗</button></form></details>'
+        : "");
     if (page === "practice" && kind === "team")
       $("#clinicalTeam")?.scrollIntoView();
     if ($("#guide")) bindGuide();
-    if ($("#bookSearch")) bindBooking();
+    if ($("#careSearch")) {
+      $("#careSearch").oninput = sortCare;
+      sortCare();
+    }
     if ($("#listingForm")) bindListing($("#listingForm"));
     const form = $("#editProfile");
     if (form)

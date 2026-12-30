@@ -92,7 +92,9 @@ class Identity {
         b.action === "invite" &&
           (b.kind === "doctor" ||
             (a.kind === "hospital" &&
-              ["lab", "pharmacy", "head"].includes(b.kind))),
+              ["lab", "pharmacy", "head", "reception", "nurse"].includes(
+                b.kind,
+              ))),
       );
       const email = field(b.email, 254).toLowerCase();
       if (
@@ -168,7 +170,7 @@ class Identity {
           ],
         )
       ).rows[0].id;
-      if (t.kind !== "head") {
+      if (!["head", "reception", "nurse"].includes(t.kind)) {
         await c.query(
           "insert into directory.facilities(owner_id,name,address,city) values($1,$2,$3,$4)",
           [
@@ -411,7 +413,7 @@ class Identity {
     return (
       await db.query(
         `select a.email,a.registration,f.name facility,f.city practice_city,f.address,
- p.preferred,p.phone,p.city,p.birthday::text,p.emergency_name,p.emergency_phone
+ p.blood,p.preferred,p.phone,p.city,p.birthday::text,p.emergency_name,p.emergency_phone
  from identity.accounts a left join directory.facilities f on f.owner_id=a.id
  left join identity.profiles p on p.account=a.id where a.id=$1`,
         [a.id],
@@ -421,7 +423,13 @@ class Identity {
   @Post("profile") async saveProfile(@Req() r: any, @Body() b: any) {
     const a = await user(r),
       patient = a.kind === "patient";
+    if (patient && b.blood !== undefined)
+      check(
+        typeof b.blood === "string" &&
+          (!b.blood || /^(A|B|AB|O)[+-]$/.test(b.blood)),
+      );
     const allowed = [
+      ...(patient && b.blood !== undefined ? ["blood"] : []),
       "preferred",
       "phone",
       "city",
@@ -469,6 +477,11 @@ class Identity {
           number,
         ],
       );
+      if (patient && b.blood !== undefined)
+        await c.query(
+          "update identity.profiles set blood=$1 where account=$2",
+          [b.blood || null, a.id],
+        );
       await log(c, a.id, "profile_update", a.id);
       return { ok: true };
     });

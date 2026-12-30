@@ -22,6 +22,21 @@ const accessible = `select v.id, v.starts,v.status,v.consent,p.patient_code,p.na
  where v.patient=$1 or (s.doctor=$1 and v.consent and v.status in ('confirmed','completed'))`;
 const files = `select u.id,u.visit,u.title,u.created,p.patient_code,p.name patient from clinical.files u join identity.accounts p on p.id=u.patient where u.patient=$1 or u.visit in(select id from allowed)`;
 const orders = `select q.id,q.visit,q.kind,q.state,q.created,q.amount,q.paid_at,q.details,q.result,q.scheduled,f.name destination,v.patient_code,v.patient,v.doctor from clinical.requests q join allowed v on v.id=q.visit left join directory.facilities f on f.id=q.provider`;
+export async function validatePDF(data: unknown) {
+  const bytes = Buffer.from(field(data, 5600000), "base64");
+  try {
+    if (bytes.length > 4194304 || bytes.subarray(0, 5).toString() !== "%PDF-")
+      throw Error();
+    const doc = await UploadedPDF.load(bytes, { throwOnInvalidObject: true });
+    if (doc.isEncrypted || doc.getPageCount() < 1 || doc.getPageCount() > 100)
+      throw Error();
+  } catch {
+    throw new BadRequestException(
+      "Select a readable, unencrypted PDF, 1–100 pages, up to 4 MB.",
+    );
+  }
+  return bytes;
+}
 async function viewer(r: any) {
   const a = await user(r);
   check(["patient", "doctor"].includes(a.kind));
@@ -101,18 +116,7 @@ class Records {
   @Post("records/upload") async upload(@Req() r: any, @Body() b: any) {
     const a = await user(r);
     check(a.kind === "patient");
-    const bytes = Buffer.from(field(b.data, 5600000), "base64");
-    try {
-      if (bytes.length > 4194304 || bytes.subarray(0, 5).toString() !== "%PDF-")
-        throw Error();
-      const doc = await UploadedPDF.load(bytes, { throwOnInvalidObject: true });
-      if (doc.isEncrypted || doc.getPageCount() < 1 || doc.getPageCount() > 100)
-        throw Error();
-    } catch {
-      throw new BadRequestException(
-        "Select a readable, unencrypted PDF, 1–100 pages, up to 4 MB.",
-      );
-    }
+    const bytes = await validatePDF(b.data);
     return tx(async (c) => {
       const visit = b.visit ? uuid(b.visit) : null;
       if (visit)
@@ -154,18 +158,24 @@ class Records {
     @Param("kind") kind: string,
     @Param("id") key: string,
   ) {
-    const a = await viewer(r),
+    const a = await user(r),
       id = uuid(key);
+    check(
+      ["patient", "doctor"].includes(a.kind) ||
+        (kind === "file" && a.kind === "pharmacy"),
+    );
     check(["file", "visit", "order", "receipt"].includes(kind));
     const row = await tx(async (c) => {
       const query =
-        kind === "file"
-          ? "select x.*,f.content from (" +
-            files +
-            ") x join clinical.files f on f.id=x.id where x.id=$2"
-          : kind === "order"
-            ? "select * from (" + orders + ") x where x.id=$2"
-            : "select * from allowed where id=$2";
+        a.kind === "pharmacy"
+          ? "select f.id,f.content from clinical.files f join clinical.requests q on q.attachment=f.id join directory.facilities p on p.id=q.provider where p.owner_id=$1 and f.id=$2 and q.kind='pharmacy' and q.state in ('requested','accepted','complete')"
+          : kind === "file"
+            ? "select x.*,f.content from (" +
+              files +
+              ") x join clinical.files f on f.id=x.id where x.id=$2"
+            : kind === "order"
+              ? "select * from (" + orders + ") x where x.id=$2"
+              : "select * from allowed where id=$2";
       const x = (
         await c.query("with allowed as (" + accessible + ") " + query, [
           a.id,
@@ -178,7 +188,12 @@ class Records {
     });
     res.set(
       "Content-Disposition",
-      'attachment; filename="Swastha-' + kind + "-" + id + '.pdf"',
+      (kind !== "file" && r.query.view === "1" ? "inline" : "attachment") +
+        '; filename="Swastha-' +
+        kind +
+        "-" +
+        id +
+        '.pdf"',
     );
     res.set("X-Content-Type-Options", "nosniff");
     res.set("Content-Security-Policy", "sandbox; default-src 'none'");
