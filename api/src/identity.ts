@@ -358,11 +358,11 @@ class Identity {
       throw new UnauthorizedException("Incorrect email or password.");
     if (a.disabled)
       throw new UnauthorizedException(
-        "This registration was declined. Contact the platform reviewer.",
+        "This account is inactive. For staff accounts, contact your employer. For independent accounts, contact the platform reviewer.",
       );
     if (!a.verified)
       throw new UnauthorizedException(
-        "Account pending identity review. Contact the platform reviewer to verify your registration.",
+        "Identity review pending. Invited staff should contact their hospital or clinic administrator. Other applicants should contact the platform reviewer.",
       );
     if (a.sandbox && Date.now() - a.created.getTime() > 7 * 86400000)
       throw new UnauthorizedException("Test access has expired.");
@@ -488,24 +488,29 @@ class Identity {
   }
   @Get("review") async review(@Req() r: any) {
     const a = await user(r);
-    check(a.kind === "admin" && a.verified);
+    check(["admin", "hospital", "clinic"].includes(a.kind) && a.verified);
     return (
       await db.query(
-        "select a.id,a.name,a.kind,a.email,a.patient_code,a.registration,a.specialty,f.address,f.city,(select org.name from identity.staff st join directory.facilities org on org.id=st.facility where st.account=a.id) employer from identity.accounts a left join directory.facilities f on f.owner_id=a.id where not verified and not disabled and a.sandbox=$1 and a.kind<>'admin' order by a.created",
-        [a.sandbox],
+        "select a.id,a.name,a.kind,a.email,a.patient_code,a.registration,a.specialty,f.address,f.city,(select org.name from identity.staff st join directory.facilities org on org.id=st.facility where st.account=a.id) employer from identity.accounts a left join directory.facilities f on f.owner_id=a.id where not verified and not disabled and a.sandbox=$1 and a.kind<>'admin' and (case when $2::uuid is null then not exists(select 1 from identity.staff t where t.account=a.id) else exists(select 1 from identity.staff t where t.account=a.id and not t.revoked and t.facility=$2) end) order by a.created",
+        [a.sandbox, a.kind === "admin" ? null : uuid(a.facility)],
       )
     ).rows;
   }
   @Post("verify") async verify(@Req() r: any, @Body() b: any) {
     const a = await user(r);
-    check(a.kind === "admin" && a.verified);
+    check(["admin", "hospital", "clinic"].includes(a.kind) && a.verified);
     check(["approve", "reject"].includes(b.decision) && b.checked === true);
     return tx(async (c) => {
       check(
         (
           await c.query(
-            "update identity.accounts set verified=$3,disabled=not $3,approved_at=case when $3 then now() end where id=$1 and sandbox=$2 and not verified and not disabled and kind<>'admin' returning id",
-            [uuid(b.id), a.sandbox, b.decision === "approve"],
+            "update identity.accounts set verified=$3,disabled=not $3,approved_at=case when $3 then now() end where id=$1 and sandbox=$2 and not verified and not disabled and kind<>'admin' and (case when $4::uuid is null then not exists(select 1 from identity.staff t where t.account=identity.accounts.id) else exists(select 1 from identity.staff t where t.account=identity.accounts.id and not t.revoked and t.facility=$4) end) returning id",
+            [
+              uuid(b.id),
+              a.sandbox,
+              b.decision === "approve",
+              a.kind === "admin" ? null : uuid(a.facility),
+            ],
           )
         ).rowCount,
       );

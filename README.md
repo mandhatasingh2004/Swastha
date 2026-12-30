@@ -26,7 +26,7 @@ npm run reviewer -- reviewer@example.invalid
 3. Doctor → Home → Join a hospital or clinic → Apply to join the hospital. Hospital → Practice → Approve membership. Refresh after switching between sessions.
 4. Hospital → Practice → set a consultation fee for each active doctor. Invite Reception in Staff. The receptionist activates the invitation at /#staff-join and completes independent review. Reception updates General, ICU, Paediatric and Private capacity and availability under Beds.
 5. Patient → Find care → Hospitals, Clinics or Doctors → a provider → department if applicable → doctor → preferred date. Reception, the clinic owner or the independent doctor assigns the time in Appointments. The patient can cancel a pending request.
-6. Patient → Visits → Allow doctor access. After the appointment starts the assigned doctor can finalize a visit note. The patient can read it and revoke the doctor's future access. A note is not a prescription.
+6. Doctor → Appointments → Confirmed → Open patient. Search by name or patient ID. Review history, write the note and prescription and select tests. Review and finish writes the note, optional signed attachment and orders in one transaction. The patient can open the resulting documents in My records.
 7. Emergency opens a confirmation for the phone dialler. It does not request transport.
 
 ## Rebuild the client
@@ -52,7 +52,7 @@ The root portal includes a scroll-driven perspective sequence, a role-scoped dir
 
 ## Account review and patient files
 
-Use the root web portal. The older Flutter client does not include the new review and records screens. New registrations stay blocked until a platform reviewer checks identity and email ownership independently and verifies the relevant professional or facility registration. No email or SMS is sent. Previously active patients keep access.
+Use the root web portal. The older Flutter client does not include the new review and records screens. Independent registrations stay blocked until a platform reviewer checks identity and email ownership independently and verifies the relevant professional or facility registration. No email or SMS is sent. Previously active patients keep access.
 
 In a private, interactive Railway SSH session for the web service, run `cd /app/api` and `node admin.mjs owner@example.com` with an unused email you control. Enter the displayed setup key into an authenticator, then enter its current code. Save the one-time password output in a password manager. Do not record the terminal. Sign in at /#admin with the password and a fresh authenticator code. Older admin sessions are revoked. Protect database access and backups because authenticator seeds are stored in the identity table. There is no self-service recovery.
 
@@ -70,7 +70,7 @@ The signed-in Home menu groups tools by role. A verified provider can edit their
 Teams appear on hospital and clinic cards even when no appointment is open. Doctors use Home → Join a practice. A practice owner acts on pending memberships and assigns departments from Practice. Map pins are optional. Nearby sorting runs in the browser for the loaded results. Directions open an external map using the provider coordinates or address. The original Flutter client does not contain these web changes. For manual databases, apply 006.sql and 007.sql after 005.sql.
 
 ## Appointment workflow
-Use /#login for account access. Hospital administrators manage the directory, team and fees and see aggregate activity and revenue. Reception works within the inviting facility and records attendance and offline payments. Nurses have a private profile only. Reception and nurses have no clinical record or finance dashboard access. Clinical completion remains with the assigned doctor after the scheduled start and consent.
+Use /#login for account access. Hospital administrators manage the directory, team and fees and see aggregate activity and revenue. Reception works within the inviting facility and records attendance and offline payments. Nurses have a private profile only. Reception and nurses have no clinical record or finance dashboard access. Only the assigned doctor can finish a visit after check-in or the scheduled start. From confirmation, the doctor can access the patient's full history, including existing uploads, until completion, cancellation, Seen or the end of the 30-minute slot. Every chart request and download rechecks the visit. Downloaded copies cannot be recalled. Patients can add PDFs and JPG, PNG or WebP images. Images are rotated, stripped of metadata and stored as PDF pages.
 
 The booking API accepts a facility, doctor and preferred day in India within 90 days. It snapshots the consultation fee, falling back to the fee from the latest published slot for older practices. Pending requests are sorted by day and arrival. The scheduler ranks available half-hours using published times, then recent visit frequency per doctor within the facility. The fallback window is 09:00–18:00 IST. Staff must verify working hours. Suggestions do not reserve a slot. PostgreSQL constraints enforce uniqueness for both the doctor and patient when staff confirm.
 
@@ -78,6 +78,6 @@ The guide matches service intents locally on the API. Directory follow-ups run i
 
 
 ## Hospital staff and collections
-Use Hospital or Clinic → Staff → Invite staff. Share the code privately with the intended staff member, who opens /#staff-join while signed out. The platform administrator reviews the application at /#review. An invited doctor belongs to the organization. A lab or pharmacy gets a separate listing under the hospital. A hospital head sees read-only totals under Finance.
+Use Hospital or Clinic → Staff → Invite staff. Share the code privately with the intended staff member, who opens /#staff-join while signed out. The inviting hospital or clinic administrator reviews the application at /#review. The platform reviewer handles non-staff registrations only. An invited doctor belongs to the organization. A lab or pharmacy gets a separate listing under the hospital. A hospital head sees read-only totals under Finance.
 
 PLATFORM_COMMISSION_BPS defaults to zero. Set a rate only once the commercial agreement is in place. RAZORPAY_MERCHANTS_JSON is a server-only JSON object keyed by facility UUID, with an id and secret entry per merchant. Configure secrets in deployment settings only. Never commit them or share them in chat. Without merchant configuration only offline receipt recording is available. Use gateway test credentials for supervised integration testing before accepting actual payments. See ARCHITECTURE.md for required operational checks.

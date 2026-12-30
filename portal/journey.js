@@ -40,7 +40,7 @@ const layers = stories.map(([label, title, caption, pos, color]) => {
   stage.append(el);
   return el;
 });
-const ribs = Array.from({ length: 22 }, () => {
+const ribs = Array.from({ length: 10 }, () => {
   const el = document.createElement("i");
   stage.prepend(el);
   return el;
@@ -50,7 +50,9 @@ stage.insertAdjacentHTML(
   '<nav class="passNav"><a class="primary" href="#find">Find care ↗</a><a href="#services">All services ↓</a></nav>',
 );
 const clamp = (x) => Math.min(1, Math.max(0, x));
-let raf;
+let raf,
+  shown = false,
+  previous = -1;
 function frame() {
   raf = 0;
   const { height, top, bottom } = root.getBoundingClientRect();
@@ -62,20 +64,31 @@ function frame() {
   )
     return;
   const t = clamp(-top / (height - stage.clientHeight)) * 2.5 - 0.23;
-  stage.style.setProperty("--tint", stories[Math.round(t)][4]);
+  const current = Math.round(t);
+  if (current !== previous) {
+    previous = current;
+    stage.style.setProperty("--tint", stories[current][4]);
+  }
   ribs.forEach((el, i) => {
-    const z = (t - i / 6 + 0.45) * 960;
+    const z = (t - i / 2.6 + 0.42) * 960;
+    const hidden = z > 510 || z < -1400;
+    el.style.visibility = hidden ? "hidden" : "visible";
+    if (hidden) return;
     el.style.transform =
       "translate3d(-50%,-50%," +
       z +
       "px) rotate(" +
       Math.sin(i * 0.62 + t) * 8 +
       "deg)";
-    el.style.opacity = clamp((z + 1900) / 1800) * 0.48;
+    el.style.opacity = clamp((z + 1400) / 1200) * clamp((510 - z) / 300) * 0.56;
   });
   layers.forEach((el, i) => {
     const d = t - i,
-      z = d * 1450;
+      z = d * 1260;
+    if (d < -0.81 || d > 0.55) {
+      el.style.visibility = "hidden";
+      return;
+    }
     el.style.transform =
       "translate3d(-50%,-50%," +
       z +
@@ -91,8 +104,15 @@ function frame() {
   });
 }
 const update = () => {
-  if (!raf) raf = requestAnimationFrame(frame);
+  if (shown && !raf) raf = requestAnimationFrame(frame);
 };
+new IntersectionObserver(
+  ([e]) => {
+    shown = e.isIntersecting;
+    update();
+  },
+  { rootMargin: "180px" },
+).observe(root);
 addEventListener("scroll", update, { passive: true });
 addEventListener("resize", update);
 new ResizeObserver(update).observe(root);

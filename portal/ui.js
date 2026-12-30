@@ -31,7 +31,7 @@ const paths = [
   ["Hospitals", "Check facilities and bed updates", "find/hospital", 2],
   ["Lab tests", "Send a doctor’s request to a lab", "orders", 1],
   ["Medicines", "Choose a pharmacy for a medicine request", "orders", 3],
-  ["My records", "Visit notes, PDFs and sharing permissions", "records", 6],
+  ["My records", "Visit notes, reports and photos", "records", 6],
 ];
 $("#paths").innerHTML = paths
   .map(
@@ -69,10 +69,13 @@ async function api(path, data) {
   }
   const j = await r.json();
   if (!r.ok)
-    throw Error(
-      r.status === 429
-        ? "Please wait a minute before trying again."
-        : j.message || "Request failed.",
+    throw Object.assign(
+      Error(
+        r.status === 429
+          ? "Please wait a minute before trying again."
+          : j.message || "Request failed.",
+      ),
+      { status: r.status },
     );
   return j;
 }
@@ -158,14 +161,14 @@ function header(page) {
   let items = me ? [["dashboard", "Home"]] : [];
   if (["hospital", "reception", "head"].includes(me?.kind))
     items.push(["overview", me.kind === "reception" ? "Beds" : "Overview"]);
-  if (orgAdmin()) items.push(["staff", "Staff"]);
+  if (orgAdmin()) items.push(["staff", "Staff"], ["review", "Staff review"]);
   if (me?.kind === "head" || me?.kind === "admin")
     items.push(["finance", "Finance"]);
   if (me?.facility) items.push(["listing", "Listing"]);
   $(".sos").hidden = !me || me.kind !== "patient";
   if (me?.kind === "patient")
     items.push(["records", "My records"], ["find", "Find care"]);
-  if (me?.kind === "doctor") items.push(["records", "Patient records"]);
+
   if (!me) items.push(["services", "Services"], ["join", "For providers"]);
   else if (me.verified) {
     if (["patient", "reception", "clinic", "doctor"].includes(me.kind))
@@ -333,7 +336,9 @@ ${err}<button class="action">${reg ? "Create account" : "Sign in"} ↗</button><
         go(
           !me.verified
             ? "account"
-            : dest && me.kind === "patient"
+            : dest &&
+                (me.kind === "patient" ||
+                  (me.kind === "doctor" && /^consult\/[a-f0-9-]+$/.test(dest)))
               ? dest
               : "dashboard",
         );
@@ -519,10 +524,10 @@ function bindListing(form) {
 }
 const attachmentInput =
   '<label>Attach original PDF · up to 4 MB<input name="file" type="file" accept="application/pdf"></label>';
-async function clinicalOrder(b, data, dest) {
+async function clinicalOrder(b, data, dest, path = "order") {
   let pdf;
   if (b.file?.size) {
-    if (b.file.size > 4194304) throw Error("Choose a PDF up to 4 MB.");
+    if (b.file.size > 4194304) throw Error("Choose a file up to 4 MB.");
     pdf = await new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(reader.result.split(",")[1]);
@@ -530,7 +535,7 @@ async function clinicalOrder(b, data, dest) {
       reader.readAsDataURL(b.file);
     });
   }
-  return change("order", { ...data, pdf }, dest);
+  return change(path, { ...data, pdf }, dest);
 }
 const categories = [
   ["hospital", "Hospitals", "Explore departments & beds"],
@@ -560,7 +565,7 @@ function askDate(f, d) {
         "date",
         'min="' + todayIST() + '" max="' + todayIST(90) + '"',
       ) +
-      "<p>Your provider will assign a time. Check Appointments for confirmation before travelling.</p>",
+      "<p>Your provider will assign a time. Once confirmed, your assigned doctor can view your medical history until the visit ends. Check Appointments for confirmation before travelling.</p>",
     (b) =>
       change(
         "book",
@@ -991,7 +996,7 @@ function activation() {
       work.innerHTML =
         heading(
           "Submitted for review",
-          "Your login will work after independent verification.",
+          "Your hospital or clinic administrator will review your staff details. You can sign in after approval.",
         ) + link("login", "Sign in", "primary");
     });
 }
@@ -1025,9 +1030,16 @@ async function staffPage() {
   return (
     heading(
       "Staff access",
-      "Each invite is valid for 48 hours. Staff set their own password and require platform approval.",
+      "Each invite is valid for 48 hours. Staff set their own password and need approval from your organisation.",
     ) +
     btn("Invite staff", invite, "primary") +
+    link(
+      "review",
+      "Review staff (" +
+        team.filter((t) => t.status === "Under review").length +
+        ")",
+      "secondary",
+    ) +
     '<article class="card" id="issuedCode" hidden><h3>Share privately</h3><p>Send the invitation code and setup address only to the intended staff member. The code will disappear when you leave this page.</p><code style="overflow-wrap:anywhere;user-select:all"></code><p>' +
     esc(location.origin + "/#staff-join") +
     "</p></article>" +
@@ -1212,7 +1224,7 @@ function bindGuide() {
           visits:
             "Your provider sets the time. Check Appointments for confirmation or cancel a pending request there.",
           records:
-            "Open My records to find reports, prescriptions and receipts. Sharing is controlled in Appointments.",
+            "Open My records to find reports, prescriptions and receipts. Confirmed doctors have temporary chart access.",
           orders:
             "Choose an order from your doctor. You can request delivery with an attached prescription.",
           profile:
@@ -1340,18 +1352,18 @@ function dashboard() {
     );
   }
   if (doctor) {
-    add("records", "Patient records", "Search shared records by patient ID");
+    add(
+      "visits/confirmed",
+      "Consultations",
+      "Open a confirmed patient by name or patient ID",
+    );
     if (!me.parent)
       add(
         "affiliations",
         "Join a hospital or clinic",
         "Apply for a position with a practice",
       );
-    add(
-      "orders",
-      "Tests & medicines",
-      "Track orders issued after consultations",
-    );
+    add("orders", "Tests & medicines", "Orders during active appointments");
   }
   if (k === "lab")
     add(
@@ -1536,6 +1548,168 @@ async function search(kind, version) {
   work.querySelectorAll("input").forEach((x) => (x.oninput = filter));
   filter();
 }
+let chartTimer, statusTimer;
+function consultation(c, history, count) {
+  const lab = [
+    "Complete blood count (CBC)",
+    "HbA1c",
+    "Blood glucose",
+    "Lipid profile",
+    "Liver function",
+    "Kidney function",
+    "Thyroid profile",
+    "Urinalysis",
+    "Vitamin B12",
+    "Vitamin D",
+  ];
+  return (
+    link("visits/confirmed", "← Appointments", "secondary") +
+    '<section class="visitHero"><div>' +
+    tag("Confirmed consultation") +
+    "<h2>" +
+    esc(c.name) +
+    "</h2><strong>" +
+    esc(c.patient_code) +
+    "</strong><p>" +
+    esc([c.facility, date(c.starts)].join(" · ")) +
+    "</p></div><div>" +
+    [
+      ["Date of birth", c.birthday],
+      ["Blood group · self-reported", c.blood],
+      ["Access ends by", date(c.expires)],
+    ]
+      .map(
+        ([title, value]) =>
+          "<small>" +
+          title +
+          "</small><b>" +
+          esc(value || "Not recorded") +
+          "</b>",
+      )
+      .join("") +
+    "</div></section>" +
+    '<div class="visitLayout"><form id="consult" data-id="' +
+    esc(c.id) +
+    '" data-expires="' +
+    esc(c.expires) +
+    '" data-start="' +
+    esc(c.starts) +
+    '" class="card"><h3>Consultation</h3><label>Visit note<textarea name="note" required maxlength="4000" rows="4" placeholder="Findings, plan and follow-up"></textarea></label><h3>Prescription</h3><label>Medicines · optional<textarea name="prescription" maxlength="1800" rows="4" placeholder="Medicine, strength, dose, frequency and duration"></textarea></label>' +
+    attachmentInput +
+    '<small>Attach a signed prescription for home delivery. The patient can forward it to their pharmacy.</small><h3>Lab tests</h3><div class="testGrid">' +
+    lab
+      .map(
+        (name) =>
+          '<label><input type="checkbox" name="test" value="' +
+          esc(name) +
+          '">' +
+          esc(name) +
+          "</label>",
+      )
+      .join("") +
+    '</div><label>Other tests or lab instructions<textarea name="other" maxlength="900" rows="2"></textarea></label><p id="when">' +
+    (c.ready
+      ? "Ready to complete"
+      : "You can prepare the note now. Finish after check-in or the scheduled start.") +
+    "</p>" +
+    err +
+    '<button type="submit" class="action" ' +
+    (c.ready ? "" : "disabled") +
+    '>Review & finish</button></form><aside><details class="chartRecords" open><summary>Patient records · ' +
+    count +
+    "</summary>" +
+    history +
+    "</details></aside></div>"
+  );
+}
+
+function bindChart(form) {
+  const { id, expires, start } = form.dataset;
+  const close = () => {
+    if (form.isConnected) {
+      dialog.close();
+      work.replaceChildren();
+      go("visits");
+      notify("This appointment has ended. The chart is closed.");
+    }
+  };
+  function watch() {
+    if (!form.isConnected) return;
+    const left = Date.parse(expires) - Date.now();
+    if (left <= 0) return close();
+    chartTimer = setTimeout(watch, Math.min(left, 3600000));
+  }
+  watch();
+  const status = async () => {
+    if (!form.isConnected) return;
+    try {
+      const r = await api("encounter/" + id);
+      if (!form.isConnected) return;
+      if (r.ready && !saving) {
+        form.querySelector(".action").disabled = false;
+        $("#when").textContent = "Ready to complete";
+      }
+    } catch (e) {
+      if (e.status === 403 || e.status === 401) return close();
+    }
+    if (form.isConnected) statusTimer = setTimeout(status, 20000);
+  };
+  statusTimer = setTimeout(
+    status,
+    Math.max(500, Math.min(20000, Date.parse(start) - Date.now() + 100)) ||
+      20000,
+  );
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const data = new FormData(form),
+      prescription = data.get("prescription").trim(),
+      file = data.get("file");
+    const tests = [...data.getAll("test"), data.get("other").trim()]
+        .filter(Boolean)
+        .join("\n"),
+      note = data.get("note").trim();
+    if (!note) return notify("Add a visit note.");
+    if (file.size && !prescription)
+      return notify("Enter the prescription details for this PDF.");
+    const body = [
+      [
+        "Patient",
+        $("#consult")
+          .closest(".visitLayout")
+          .previousElementSibling.querySelector("h2").textContent,
+      ],
+      ["Visit note", note],
+      ["Prescription", prescription],
+      ["Attachment", file.name],
+      ["Lab tests", tests],
+    ]
+      .filter(([, v]) => v)
+      .map(
+        ([k, v]) => "<b>" + k + '</b><p class="previewText">' + esc(v) + "</p>",
+      )
+      .join("");
+    modal(
+      "Finish consultation?",
+      body +
+        "<p>This saves the note and selected orders together, then closes your access to this patient’s records.</p>",
+      async () => {
+        try {
+          await clinicalOrder(
+            { file },
+            { id, action: "completed", note, prescription, tests },
+            "visits/completed",
+            "visit",
+          );
+        } catch (e) {
+          if (e.status === 403) close();
+          else throw e;
+        }
+      },
+      "Save & finish",
+    );
+  };
+}
+
 async function workspace(page, section) {
   const k = me.kind,
     doctor = k === "doctor",
@@ -1551,39 +1725,36 @@ async function workspace(page, section) {
       dashboard() + (["hospital", "head"].includes(k) ? await overview() : "")
     );
   if (page === "listing" && me.facility) return listingEditor();
-  if (page === "records" && (doctor || patient)) {
-    const { visits, requests, documents } = await api("records");
+  if (doctor && page === "records") return workspace("visits", "confirmed");
+  if ((page === "records" && patient) || (page === "consult" && doctor)) {
+    let data;
+    try {
+      data = await api(
+        doctor ? "records?visit=" + encodeURIComponent(section) : "records",
+      );
+    } catch (e) {
+      if (doctor && e.status === 403)
+        return panel(
+          "Chart closed",
+          "Open a current confirmed appointment.",
+          link("visits", "Appointments", "primary"),
+        );
+      throw e;
+    }
+    const { visits, requests, documents, chart } = data;
     const upload = () =>
       modal(
-        "Add a report or prescription",
-        "<p>Choose an existing PDF from your device. It stays private unless you link it to a shared visit.</p>" +
+        "Add a medical record",
+        "<p>Upload a report or a clear photo. Photos are saved as PDFs. Your assigned doctor can view your history during a confirmed appointment.</p>" +
           input("title", "Document name", "text", 'maxlength="100"') +
           input(
             "file",
-            "PDF · up to 4 MB",
+            "PDF, JPG, PNG or WebP · up to 4 MB",
             "file",
-            'accept="application/pdf"',
-          ) +
-          '<label>Sharing<select name="visit"><option value="">Private · only me</option>' +
-          visits
-            .filter((v) => ["confirmed", "completed"].includes(v.status))
-            .map(
-              (v) =>
-                '<option value="' +
-                esc(v.id) +
-                '">' +
-                esc(
-                  v.doctor +
-                    " · " +
-                    date(v.starts) +
-                    (v.consent ? " · shared" : " · sharing off"),
-                ) +
-                "</option>",
-            )
-            .join("") +
-          "</select></label><p>Linking a file gives that doctor access while sharing is enabled for the visit. Manage permission in Visits.</p>",
+            'accept="application/pdf,image/jpeg,image/png,image/webp"',
+          ),
         async (b) => {
-          if (b.file.size > 4194304) throw Error("Choose a PDF up to 4 MB.");
+          if (b.file.size > 4194304) throw Error("Choose a file up to 4 MB.");
           const data = await new Promise((resolve, reject) => {
             const r = new FileReader();
             r.onload = () => resolve(r.result.split(",")[1]);
@@ -1596,35 +1767,49 @@ async function workspace(page, section) {
             visit: b.visit,
           });
         },
-        "Save PDF",
+        "Save record",
       );
     const rows = [];
     function add(x, type, title, details, status, time) {
+      const group =
+        type === "order"
+          ? x.kind
+          : type === "file"
+            ? title.startsWith("Prescription · ")
+              ? "pharmacy"
+              : title.startsWith("Lab report · ")
+                ? "lab"
+                : "file"
+            : type;
       const owner = x.patient + " · " + x.patient_code;
       rows.push({
         time: new Date(time),
         html:
-          '<div data-record="' +
+          '<article class="docLine" data-group="' +
+          group +
+          '" data-record="' +
           esc([owner, title, details, status].join(" ")) +
-          '">' +
-          panel(
-            title,
-            (doctor ? owner + "\n" : "") + date(time) + " · " + details,
-            (type === "file"
-              ? ""
-              : '<a class="secondary" target="_blank" rel="noopener" href="/api/records/' +
-                type +
-                "/" +
-                esc(x.id) +
-                '?view=1">View PDF ↗</a>') +
-              '<a class="secondary" href="/api/records/' +
+          '"><div><small>' +
+          esc(date(time) + " · " + status) +
+          "</small><h4>" +
+          esc(title) +
+          "</h4><p>" +
+          esc(details) +
+          '</p></div><div class="row">' +
+          (type === "file"
+            ? ""
+            : '<a class="secondary" target="_blank" rel="noopener" href="/api/records/' +
               type +
               "/" +
               esc(x.id) +
-              '" download>Download PDF ↓</a>',
-            status,
-          ) +
-          "</div>",
+              (doctor ? "?visit=" + esc(section) + "&amp;view=1" : "?view=1") +
+              '">View PDF ↗</a>') +
+          '<a class="secondary" download href="/api/records/' +
+          type +
+          "/" +
+          esc(x.id) +
+          (doctor ? "?visit=" + esc(section) : "") +
+          '">Download PDF ↓</a></div></article>',
       });
     }
     for (const v of visits) {
@@ -1643,7 +1828,9 @@ async function workspace(page, section) {
       add(
         q,
         "order",
-        q.kind === "lab" ? "Lab request & results" : "Medicine request",
+        q.kind === "lab"
+          ? "Lab request & results"
+          : "Prescription instructions",
         [q.doctor, q.destination].filter(Boolean).join(" · "),
         q.state,
         q.created,
@@ -1655,33 +1842,35 @@ async function workspace(page, section) {
         "file",
         f.title,
         v ? v.doctor + " · " + date(v.starts) : "Uploaded PDF",
-        v?.consent ? "Shared with visit doctor" : "Private",
+        "Document",
         f.created,
       );
     }
-    return (
-      heading(
-        patient ? "My records" : "Patient records",
-        patient
-          ? "Add an older report or prescription as a PDF. Visit notes and results appear here automatically."
-          : "Only records shared for your assigned visits appear here.",
-      ) +
+    const history =
+      (patient
+        ? heading(
+            "My records",
+            "Reports, photos and consultation documents. From confirmation until the visit ends, your assigned doctor can see all records, including earlier uploads.",
+          )
+        : "") +
       (patient
         ? '<div class="recordID"><div>Patient ID<strong>' +
           esc(me.patient_code) +
           "</strong>" +
           esc(me.name) +
           '</div><div class="row">' +
-          btn("Add report (PDF)", upload, "primary") +
-          link("visits", "Visits & sharing", "secondary") +
+          btn("Add PDF or photo", upload, "primary") +
+          link("visits", "Appointments", "secondary") +
           "</div></div>"
         : "") +
       (rows.length
-        ? '<label>Search documents<input type="search" id="filterRecords" placeholder="' +
+        ? '<div class="documentFilters"><label>Category<select id="recordType"><option value="">All records</option><option value="visit">Visits</option><option value="pharmacy">Prescriptions</option><option value="lab">Lab tests</option><option value="file">Uploads</option>' +
+          (patient ? '<option value="receipt">Receipts</option>' : "") +
+          '</select></label><label>Search documents<input type="search" id="filterRecords" placeholder="' +
           (patient
             ? "Document, doctor or facility"
             : "Patient ID, name or document") +
-          '"></label><p id="recordCount" aria-live="polite">' +
+          '"></label></div><p id="recordCount" aria-live="polite">' +
           rows.length +
           " documents</p>" +
           rows
@@ -1692,10 +1881,10 @@ async function workspace(page, section) {
             "No records yet",
             patient
               ? "Add an existing report or book a visit."
-              : "Records appear when a patient allows sharing.",
+              : "No previous reports or uploaded files.",
             patient ? link("find", "Find care", "primary") : "",
-          ))
-    );
+          ));
+    return doctor ? consultation(chart, history, rows.length) : history;
   }
   if (page === "profile" || page === "account") {
     const info = await api("profile");
@@ -1757,7 +1946,7 @@ async function workspace(page, section) {
       (patient ? link("records", "My records", "primary") : "") +
       signout +
       "</div></aside>" +
-      '<form class="card" id="editProfile"><h3>Contact details</h3><p>Only you can see the details you enter here. They won’t change your registered identity or appear in visit PDFs.</p><div class="formgrid">' +
+      '<form class="card" id="editProfile"><h3>Contact details</h3><p>Your contact details stay private. During a confirmed visit, the assigned doctor can see a patient’s date of birth and self-reported blood group.</p><div class="formgrid">' +
       edit("preferred", "Preferred name") +
       edit("phone", "Phone number", "tel") +
       edit("city", "City") +
@@ -1796,11 +1985,11 @@ async function workspace(page, section) {
       '<div class="row"><button class="action">Save changes</button><button type="reset" class="secondary">Reset</button></div></form></div>'
     );
   }
-  if (page === "review" && k === "admin") {
+  if (page === "review" && (k === "admin" || orgAdmin())) {
     const list = await api("review");
     return (
       heading(
-        "Registration review",
+        orgAdmin() ? "Staff review" : "Registration review",
         "Check registration and identity independently before approving.",
       ) +
       (list
@@ -1879,6 +2068,10 @@ async function workspace(page, section) {
         )
         .join("") +
       "</div>" +
+      (doctor
+        ? '<label>Find patient<input id="patientSearch" type="search" placeholder="Patient name or unique ID"></label><p id="patientCount" aria-live="polite"></p>'
+        : "") +
+      '<div id="visitRows">' +
       (list
         .filter((v) => !section || section === "all" || v.status === section)
         .sort((a, b) => {
@@ -1927,28 +2120,20 @@ async function workspace(page, section) {
           if (deskRole() && v.ownPractice && v.status === "requested")
             buttons +=
               act("Confirm visit", "confirmed") + act("Decline", "declined");
-          if (patient && ["confirmed", "completed"].includes(v.status))
-            buttons += v.consent
-              ? act(
-                  "Revoke sharing",
-                  "revoke",
-                  "Your doctor will lose access to the note and related orders. Previously sent requests stay with the chosen provider.",
-                )
-              : act(
-                  "Allow doctor access",
-                  "share",
-                  "The assigned doctor can write and read this note and issue related requests until you revoke access.",
-                );
-          if (doctor && v.status === "confirmed" && v.consent)
-            buttons += btn("Finalize visit", () =>
-              modal(
-                "Final visit note",
-                '<label>Visible to the patient. Cannot be edited.<textarea required name="note" maxlength="4000"></textarea></label>',
-                (b) => change("visit", { id, action: "completed", ...b }),
-              ),
+          if (doctor && v.can_open)
+            return link(
+              "consult/" + id,
+              "<div><small>" +
+                esc(v.patient_code) +
+                "</small><h3>" +
+                esc(v.patient) +
+                "</h3><p>" +
+                esc(date(v.starts) + " · " + v.facility) +
+                "</p></div><strong>Open patient ↗</strong>",
+              "patientLine",
             );
           if (v.status === "completed") {
-            if (patient || (doctor && v.consent))
+            if (patient)
               buttons += btn("Read note", async () => {
                 const data = await api("visit", { id, action: "read" });
                 dialog.innerHTML =
@@ -1957,26 +2142,6 @@ async function workspace(page, section) {
                   '</p><button class="secondary" data-close>Close</button>';
                 dialog.showModal();
               });
-            if (doctor && v.consent)
-              for (const kind of ["lab", "pharmacy"])
-                buttons += btn(
-                  kind === "lab" ? "Request lab test" : "Medicine request",
-                  () =>
-                    modal(
-                      "New request",
-                      (kind === "pharmacy"
-                        ? "<p>Attach a signed prescription for home delivery. The patient can share it with their selected pharmacy.</p>" +
-                          attachmentInput
-                        : "") +
-                        '<label>Instructions<textarea name="details" required maxlength="1800"></textarea></label>',
-                      (b) =>
-                        clinicalOrder(
-                          b,
-                          { id, kind, action: "issue", details: b.details },
-                          "orders",
-                        ),
-                    ),
-                );
             if (
               !v.paid &&
               v.online &&
@@ -2008,8 +2173,8 @@ async function workspace(page, section) {
               v.fee +
               (v.paid ? " · Paid " + v.method : "") +
               (!patient ? "\nDoctor · " + v.doctor : "") +
-              (doctor && v.status === "confirmed" && !v.consent
-                ? "\nAwaiting patient consent"
+              (doctor && v.status === "confirmed" && !v.can_open
+                ? "\nChart closed"
                 : ""),
             buttons + (patient ? directions(v) : ""),
             [v.status, v.attendance].filter(Boolean).join(" · "),
@@ -2026,7 +2191,8 @@ async function workspace(page, section) {
             : k === "reception"
               ? ""
               : link("practice", "Manage practice", "primary"),
-        ))
+        )) +
+      "</div>"
     );
   }
   if (page === "practice" && clinic()) {
@@ -2293,6 +2459,7 @@ async function workspace(page, section) {
             a +=
               '<a class="secondary" download href="/api/records/file/' +
               esc(q.attachment) +
+              (doctor ? "?visit=" + esc(q.visit) : "") +
               '">' +
               (q.kind === "lab" ? "Lab report" : "Prescription") +
               " PDF ↓</a>";
@@ -2339,7 +2506,7 @@ async function workspace(page, section) {
 const publicText = {
   privacy: [
     "Privacy notice · draft",
-    "Use sample information during testing. Location sorting runs on your device. A selected pharmacy can see the attached prescription and optional delivery details when you send a request. Swastha stores optional private profile details including self-reported blood group, uploaded PDFs, account details, visit requests, sharing choices, clinical text and activity logs. Practice photos, addresses, map pins and public contact details appear in the directory. Nearby sorting uses your location on this device. Directions open Google Maps with the destination. Your assigned doctor needs your permission to access your note. A chosen lab or pharmacy receives your name and the relevant order. The service finder processes short navigation requests on our server. Avoid entering health data. Hospital administrators manage staff accounts. Hospital heads see operational and collection totals. A configured payment gateway receives the amount and a transaction reference. Downloaded files and records already sent to a provider are outside your sharing toggle. Contact the operator for access, correction and deletion requests. Retention periods and the grievance contact must be confirmed before clinical use.",
+    "Use sample information during testing. Location sorting runs on your device. A selected pharmacy can see the attached prescription and optional delivery details when you send a request. Swastha stores optional private profile details including self-reported blood group, uploaded PDFs, account details, visit requests, access logs, clinical text and activity logs. Practice photos, addresses, map pins and public contact details appear in the directory. Nearby sorting uses your location on this device. Directions open Google Maps with the destination. From confirmation your assigned doctor can view your medical history, including older uploads, until completion, cancellation, a Seen update or the end of the 30-minute slot, whichever comes first. A chosen lab or pharmacy receives your name and the relevant order. The service finder processes short navigation requests on our server. Avoid entering health data. Hospital administrators manage staff accounts. Hospital heads see operational and collection totals. A configured payment gateway receives the amount and a transaction reference. Downloaded files and records already sent to a provider are outside the appointment access window. Contact the operator for access, correction and deletion requests. Retention periods and the grievance contact must be confirmed before clinical use.",
   ],
   terms: [
     "Terms · draft",
@@ -2351,6 +2518,8 @@ const publicText = {
   ],
 };
 async function render(keep = false) {
+  clearTimeout(chartTimer);
+  clearTimeout(statusTimer);
   const v = ++epoch;
   if (dialog.open) dialog.close();
   actions = [];
@@ -2367,6 +2536,8 @@ async function render(keep = false) {
   work.hidden = home;
   if (!keep) window.scrollTo({ top: 0, behavior: "instant" });
   if (home) {
+    import("./scene.js");
+    import("./journey.js");
     if (page !== "home") $("#" + page).scrollIntoView();
     return;
   }
@@ -2404,6 +2575,7 @@ async function render(keep = false) {
     }
     if (!me) {
       next = [
+        "consult",
         "book",
         "find",
         "orders",
@@ -2411,7 +2583,9 @@ async function render(keep = false) {
         "records",
         "emergency",
       ].includes(page)
-        ? page
+        ? page === "consult" && kind
+          ? "consult/" + kind
+          : page
         : "";
       return go("login");
     }
@@ -2431,6 +2605,18 @@ async function render(keep = false) {
         : "");
     if (page === "practice" && kind === "team")
       $("#clinicalTeam")?.scrollIntoView();
+    if ($("#consult")) bindChart($("#consult"));
+    if ($("#patientSearch"))
+      $("#patientSearch").oninput = (e) => {
+        let n = 0;
+        for (const r of $("#visitRows").children) {
+          r.hidden = !r.textContent
+            .toLowerCase()
+            .includes(e.target.value.trim().toLowerCase());
+          if (!r.hidden) n++;
+        }
+        $("#patientCount").textContent = n + " matching visits";
+      };
     if ($("#guide")) bindGuide();
     if ($("#careSearch")) {
       $("#careSearch").oninput = sortCare;
@@ -2447,12 +2633,15 @@ async function render(keep = false) {
         });
     const filter = $("#filterRecords");
     if (filter)
-      filter.oninput = () => {
+      filter.oninput = $("#recordType").onchange = () => {
         let shown = 0;
         for (const row of work.querySelectorAll("[data-record]")) {
-          row.hidden = !row.dataset.record
-            .toLowerCase()
-            .includes(filter.value.trim().toLowerCase());
+          row.hidden =
+            (!!$("#recordType").value &&
+              row.dataset.group !== $("#recordType").value) ||
+            !row.dataset.record
+              .toLowerCase()
+              .includes(filter.value.trim().toLowerCase());
           if (!row.hidden) shown++;
         }
         $("#recordCount").textContent = shown + " matching documents";

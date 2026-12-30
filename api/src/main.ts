@@ -7,6 +7,8 @@ import { Module } from "@nestjs/common";
 import { NestFactory, APP_GUARD } from "@nestjs/core";
 import { ThrottlerModule, ThrottlerGuard } from "@nestjs/throttler";
 import { ServeStaticModule } from "@nestjs/serve-static";
+import { readFileSync } from "node:fs";
+import { gzipSync } from "node:zlib";
 import { resolve } from "node:path";
 import { IdentityModule } from "./identity.js";
 import { DirectoryModule } from "./directory.js";
@@ -31,6 +33,36 @@ export async function build() {
   const app = await NestFactory.create<
     import("@nestjs/platform-express").NestExpressApplication
   >(App, { logger: ["error"] });
+  // Compress public bundles once per process. Never compress or cache clinical responses here.
+  const assets = new Map<string, Buffer>();
+  for (const file of [
+    "three.core.js",
+    "three.module.js",
+    "scene.js",
+    "journey.js",
+    "ui.js",
+    "style.css",
+  ]) {
+    assets.set(
+      "/" + file,
+      gzipSync(readFileSync(resolve("../portal", file)), { level: 6 }),
+    );
+  }
+  app.use((req: any, res: any, next: any) => {
+    const data = assets.get(req.path);
+    if (!data || !["HEAD", "GET"].includes(req.method)) return next();
+    res.vary("Accept-Encoding");
+    res.set(
+      "Cache-Control",
+      req.path.startsWith("/three.")
+        ? "public, max-age=86400"
+        : "public, max-age=0, must-revalidate",
+    );
+    if (req.acceptsEncodings("gzip", "identity") !== "gzip") return next();
+    res.type(req.path.endsWith(".css") ? "text/css" : "application/javascript");
+    res.set("Content-Encoding", "gzip");
+    return res.send(data);
+  });
   app.useStaticAssets(resolve("../portal"));
   app
     .getHttpAdapter()

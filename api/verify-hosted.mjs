@@ -36,6 +36,11 @@ try {
         true,
       );
       assert.match(await (await fetch(root)).text(), /Swastha/);
+      const script = await fetch(root + "/ui.js", {
+        headers: { "Accept-Encoding": "gzip" },
+      });
+      assert.equal(script.headers.get("content-encoding"), "gzip");
+      assert.match(await script.text(), /function consultation/);
       const res = await fetch(root + "/api/" + (i ? "login" : "register"), {
         method: "POST",
         headers: {

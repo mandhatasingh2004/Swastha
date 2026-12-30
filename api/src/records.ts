@@ -1,3 +1,5 @@
+import sharp from "sharp";
+import { encounter } from "./encounter.js";
 import { backend, readFileBody } from "./vault.js";
 import { ServiceUnavailableException } from "@nestjs/common";
 import {
@@ -19,8 +21,8 @@ import { db, tx, log, field, check, uuid } from "./db.js";
 const accessible = `select v.id, v.starts,v.status,v.consent,p.patient_code,p.name patient,d.name doctor,f.name facility,s.fee,n.note,b.recorded
  from scheduling.visits v join scheduling.slots s on s.id=v.slot join identity.accounts p on p.id=v.patient join identity.accounts d on d.id=s.doctor join directory.facilities f on f.id=s.facility
  left join clinical.notes n on n.visit=v.id left join scheduling.receipts b on b.visit=v.id
- where v.patient=$1 or (s.doctor=$1 and v.consent and v.status in ('confirmed','completed'))`;
-const files = `select u.id,u.visit,u.title,u.created,p.patient_code,p.name patient from clinical.files u join identity.accounts p on p.id=u.patient where u.patient=$1 or u.visit in(select id from allowed)`;
+ where v.patient=$1`;
+const files = `select u.id,u.visit,u.title,u.created,p.patient_code,p.name patient from clinical.files u join identity.accounts p on p.id=u.patient where u.patient=$1`;
 const orders = `select q.id,q.visit,q.kind,q.state,q.created,q.amount,q.paid_at,q.details,q.result,q.scheduled,f.name destination,v.patient_code,v.patient,v.doctor from clinical.requests q join allowed v on v.id=q.visit left join directory.facilities f on f.id=q.provider`;
 export async function validatePDF(data: unknown) {
   const bytes = Buffer.from(field(data, 5600000), "base64");
@@ -36,6 +38,46 @@ export async function validatePDF(data: unknown) {
     );
   }
   return bytes;
+}
+async function patientDocument(data: unknown) {
+  const raw = Buffer.from(field(data, 5600000), "base64");
+  if (raw.subarray(0, 5).toString() === "%PDF-") return validatePDF(data);
+  try {
+    if (raw.length > 4194304) throw Error();
+    const image = sharp(raw, { limitInputPixels: 24000000, failOn: "warning" });
+    const meta = await image.metadata();
+    if (
+      !["jpeg", "webp", "png"].includes(meta.format) ||
+      (meta.pages || 1) !== 1
+    )
+      throw Error();
+    const { data: jpg, info } = await image
+      .rotate()
+      .resize({
+        width: 2600,
+        height: 2600,
+        fit: "inside",
+        withoutEnlargement: true,
+      })
+      .flatten({ background: "white" })
+      .jpeg({ quality: 88 })
+      .toBuffer({ resolveWithObject: true });
+    const doc = await UploadedPDF.create();
+    const page = doc.addPage([info.width, info.height]);
+    page.drawImage(await doc.embedJpg(jpg), {
+      x: 0,
+      y: 0,
+      width: info.width,
+      height: info.height,
+    });
+    const pdf = Buffer.from(await doc.save());
+    if (pdf.length > 4194304) throw Error();
+    return pdf;
+  } catch {
+    throw new BadRequestException(
+      "Choose a PDF or still JPG, PNG or WebP up to 4 MB and 24 megapixels.",
+    );
+  }
 }
 async function viewer(r: any) {
   const a = await user(r);
@@ -81,12 +123,15 @@ class Records {
   @Get("records") async list(@Req() r: any) {
     const a = await viewer(r);
     return tx(async (c) => {
+      const chart =
+        a.kind === "doctor" ? await encounter(c, a.id, r.query.visit) : null;
+      const patient = chart?.patient || a.id;
       const visits = (
         await c.query(
           "with allowed as (" +
             accessible +
-            ") select id,starts,status,consent,patient_code,patient,doctor,facility,recorded,note is not null has_note from allowed order by starts desc",
-          [a.id],
+            ") select id,starts,status,patient_code,patient,doctor,facility,recorded,note is not null has_note from allowed order by starts desc",
+          [patient],
         )
       ).rows;
       const requests = (
@@ -96,7 +141,7 @@ class Records {
             "), items as (" +
             orders +
             ") select id,visit,kind,state,created,patient_code,patient,doctor,destination from items order by created desc",
-          [a.id],
+          [patient],
         )
       ).rows;
       const documents = (
@@ -106,17 +151,22 @@ class Records {
             ") " +
             files +
             " order by u.created desc",
-          [a.id],
+          [patient],
         )
       ).rows;
-      await log(c, a.id, "record_index", a.id);
-      return { visits, requests, documents };
+      await log(c, a.id, "record_index", chart?.id || a.id);
+      return {
+        visits,
+        requests,
+        documents,
+        chart: chart ? { ...chart, patient: undefined } : null,
+      };
     });
   }
   @Post("records/upload") async upload(@Req() r: any, @Body() b: any) {
     const a = await user(r);
     check(a.kind === "patient");
-    const bytes = await validatePDF(b.data);
+    const bytes = await patientDocument(b.data);
     return tx(async (c) => {
       const visit = b.visit ? uuid(b.visit) : null;
       if (visit)
@@ -166,6 +216,10 @@ class Records {
     );
     check(["file", "visit", "order", "receipt"].includes(kind));
     const row = await tx(async (c) => {
+      const subject =
+        a.kind === "doctor"
+          ? (await encounter(c, a.id, r.query.visit)).patient
+          : a.id;
       const query =
         a.kind === "pharmacy"
           ? "select f.id,f.content from clinical.files f join clinical.requests q on q.attachment=f.id join directory.facilities p on p.id=q.provider where p.owner_id=$1 and f.id=$2 and q.kind='pharmacy' and q.state in ('requested','accepted','complete')"
@@ -178,7 +232,7 @@ class Records {
               : "select * from allowed where id=$2";
       const x = (
         await c.query("with allowed as (" + accessible + ") " + query, [
-          a.id,
+          subject,
           id,
         ])
       ).rows[0];

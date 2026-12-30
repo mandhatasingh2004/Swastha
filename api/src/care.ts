@@ -1,3 +1,4 @@
+import { activeVisit, encounter } from "./encounter.js";
 import { validatePDF } from "./records.js";
 import { backend } from "./vault.js";
 import { rate } from "./billing.js";
@@ -24,9 +25,9 @@ class Care {
     return tx(async (c) => {
       const rows = (
         await c.query(
-          `select q.*,case when v.patient=$1 or f.owner_id=$1 then q.delivery end as delivery,p.patient_code,p.name patient,d.name doctor,f.name destination from clinical.requests q ` +
+          `select q.*,case when v.patient=$1 or (f.owner_id=$1 and q.state<>'declined') then q.delivery end as delivery,p.patient_code,p.name patient,d.name doctor,f.name destination from clinical.requests q ` +
             links +
-            `join identity.accounts p on p.id=v.patient join identity.accounts d on d.id=s.doctor left join directory.facilities f on f.id=q.provider where v.patient=$1 or (s.doctor=$1 and v.consent) or f.owner_id=$1 order by q.created desc`,
+            `join identity.accounts p on p.id=v.patient join identity.accounts d on d.id=s.doctor left join directory.facilities f on f.id=q.provider where v.patient=$1 or (s.doctor=$1 and ${activeVisit}) or f.owner_id=$1 order by q.created desc`,
           [a.id],
         )
       ).rows;
@@ -59,13 +60,7 @@ class Care {
       };
       if (b.action === "issue") {
         check(a.kind === "doctor" && ["lab", "pharmacy"].includes(b.kind));
-        const v = (
-          await c.query(
-            "select v.id,v.patient from scheduling.visits v join scheduling.slots s on v.slot=s.id where v.id=$1 and s.doctor=$2 and v.consent and v.status='completed' for update of v",
-            [id, a.id],
-          )
-        ).rows[0];
-        check(v);
+        const v = await encounter(c, a.id, id, true);
         id = (
           await c.query(
             "insert into clinical.requests(visit,kind,details) values($1,$2,$3) returning id",

@@ -4,6 +4,12 @@ import { field } from "./db.js";
 // Nearest-example intent classifier. No medical advice or tools.
 const corpus = [
   [
+    "hospital clinic",
+    "review",
+    "Staff review",
+    "approval approve staff verify verification reject application employee",
+  ],
+  [
     "reception hospital head",
     "overview",
     "Hospital overview",

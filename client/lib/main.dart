@@ -71,6 +71,7 @@ class _HomeState extends State<Home> {
   final search = TextEditingController(), location = TextEditingController();
   String get role => me?['kind'] ?? '';
   bool get provider => ['doctor', 'hospital', 'clinic'].contains(role);
+  bool get reviewer => ['admin', 'hospital', 'clinic'].contains(role);
   bool get approved => me?['verified'] == true;
   @override
   void initState() {
@@ -280,7 +281,7 @@ class _HomeState extends State<Home> {
     if (role=='patient'||desk||role=='doctor') visits = await call('visits');
     if (role=='patient'||desk) requests = await call('requests');
     if (provider) team = await call('team');
-    if (role == 'admin') reviews = await call('review');
+    if (reviewer) reviews = await call('review');
     if (handlesOrders) orders = await call('orders');
     if (financeAccess) totals = (await call('finance'))['rows'];
   }
@@ -938,58 +939,22 @@ class _HomeState extends State<Home> {
                 btn('Confirm visit', () => act('confirmed')),
                 btn('Decline', () => act('declined')),
               ],
-              if (role == 'patient' &&
-                  ['confirmed', 'completed'].contains(state))
-                btn(
-                  v['consent'] ? 'Revoke consent' : 'Allow doctor access',
-                  () async {
-                    if (v['consent']) {
-                      await act('revoke');
-                    } else if (await confirm(
-                      'Allow note access?',
-                      'Your assigned doctor can write and read this visit’s note until you revoke access.',
-                    )) {
-                      await act('share');
-                    }
-                  },
-                ),
-              if (role == 'doctor' && state == 'confirmed')
-                if (v['consent'])
-                  btn('Complete visit', () async {
-                    final n = await ask('Final visit note');
-                    if (n != null &&
-                        await confirm(
-                          'Finalize note?',
-                          'This note will be visible to the patient and cannot be edited.',
-                        )) {
-                      await change('visit', {
-                        'id': v['id'],
-                        'action': 'completed',
-                        'note': n,
-                      });
-                    }
-                  })
-                else
-                  const Text('Waiting for patient consent'),
-              if (state == 'completed' &&
-                  role == 'doctor' &&
-                  v['consent'] == true)
-                for (final kind in ['lab', 'pharmacy'])
-                  btn('Request $kind', () async {
-                    final details = await ask(
-                      'Instructions · unsigned request',
-                    );
-                    if (details != null)
-                      await change('order', {
-                        'id': v['id'],
-                        'action': 'issue',
-                        'kind': kind,
-                        'details': details,
-                      }, 'Orders');
-                  }),
-              if (state == 'completed' &&
-                  (role == 'patient' ||
-                      role == 'doctor' && v['consent'] == true))
+              if (role=='doctor' && v['can_open']==true)
+                btn('Open patient on web',()=>openPortal('consult/${v["id"]}')),
+              if (role=='doctor' && v['can_open']==true &&
+                  (v['attendance']=='Checked in'|| !DateTime.parse(v['starts']).isAfter(DateTime.now())))
+                btn('Complete consultation', () async {
+                  final note=await ask('Visit note');
+                  if(note==null||note.trim().isEmpty||!mounted)return;
+                  final prescription=await ask('Prescription · leave blank for none');
+                  if(prescription==null||!mounted)return;
+                  final tests=await ask('Lab tests · leave blank for none');
+                  if(tests==null||!mounted)return;
+                  if(await confirm('Finish and close access?', [v['patient'],note,prescription,tests].join('\n'))){
+                    await change('visit',{'action':'completed','id':v['id'],'note':note,'prescription':prescription.trim(),'tests':tests.trim()});
+                  }
+                }),
+              if (state=='completed' && role=='patient')
                 btn(
                   'Read note',
                   () => run(() async {
@@ -1017,7 +982,7 @@ class _HomeState extends State<Home> {
       if (handlesOrders) 'Orders',
       if (financeAccess) 'Finance',
       if (provider) 'Practice',
-      if (role == 'admin') 'Review',
+      if (reviewer) 'Review',
     ];
     return Scaffold(
       body: SafeArea(
@@ -1106,7 +1071,7 @@ class _HomeState extends State<Home> {
                                 'Emergency 112',
                                 () => launchUrl(Uri.parse('tel:112')),
                               ),
-                            if (role == 'patient' || role == 'doctor')
+                            if (role == 'patient')
                               btn(
                                 'Records on web',
                                 () => openPortal('records'),
@@ -1139,24 +1104,33 @@ class _HomeState extends State<Home> {
                         ...appointments()
                       else if (page == 'Practice' && provider && approved)
                         ...practice()
-                      else if (page == 'Review' && role == 'admin') ...[
-                        label('Provider review', 28),
+                      else if (page == 'Review' && reviewer) ...[
+                        label(role=='admin'?'Registration review':'Staff review', 28),
                         gap,
                         if (reviews.isEmpty)
                           const Text('No pending registrations.'),
                         for (final r in reviews)
                           panel(
                             r['name'],
-                            '${r["email"]} · ${r["kind"]} · ${r["registration"]}\n${r["address"]}, ${r["city"]}',
+                            [r['email'],r['kind'],r['registration'],r['specialty'],r['address'],r['city']].whereType<String>().join(' · '),
                             [
-                              btn('Approve listing', () async {
+                              btn('Approve account', () async {
                                 if (await confirm(
-                                  'Approve provider?',
+                                  'Approve account?',
                                   'Confirm you verified identity, email ownership, and the applicable licence and address.',
                                 )) {
                                   await change('verify', {
                                     'id': r['id'],
                                     'decision': 'approve',
+                                    'checked': true,
+                                  });
+                                }
+                              }),
+                              btn('Decline', () async {
+                                if (await confirm('Decline this account?', r['email'])) {
+                                  await change('verify', {
+                                    'id': r['id'],
+                                    'decision': 'reject',
                                     'checked': true,
                                   });
                                 }
@@ -1171,7 +1145,7 @@ class _HomeState extends State<Home> {
                           TextButton(
                             onPressed: () => info(
                               'Privacy · draft',
-                              'For evaluation with fictional data only. Account details, appointment activity, access logs and consent are stored on this server. Approved practice addresses are public. Visit notes are limited to the patient and assigned doctor with consent. Contact the operator directly for removal. Retention and grievance procedures are pending review.',
+                              'For evaluation with fictional data only. Account details, appointment activity, access logs are stored on this server. Approved practice addresses are public. Visit notes are limited to the patient and assigned doctor during a confirmed appointment. Contact the operator directly for removal. Retention and grievance procedures are pending review.',
                             ),
                             child: const Text('Privacy'),
                           ),
