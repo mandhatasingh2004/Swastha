@@ -163,6 +163,159 @@ document.addEventListener("click", async (e) => {
 const clinic = () => ["hospital", "clinic", "doctor"].includes(me?.kind);
 const canOrder = () =>
   ["patient", "doctor", "lab", "pharmacy"].includes(me?.kind);
+const canList = () => me?.facility && !(me.kind === "doctor" && me.parent);
+let recentAlert,
+  alertUser,
+  pollingAlerts = false,
+  focusVisit = "";
+async function updateBell() {
+  if (!me || document.hidden || pollingAlerts) return;
+  const account = me.id;
+  pollingAlerts = true;
+  try {
+    const info = await api("updates");
+    if (me?.id !== account) return;
+    if ($("#alertCount")) $("#alertCount").textContent = info.unread || "";
+    if (alertUser === account && info.latest && recentAlert !== info.latest) {
+      notify(info.title + " · Open notifications");
+      if (location.hash === "#inbox" && !saving && !dialog.open) render(true);
+    }
+    recentAlert = info.latest;
+    alertUser = account;
+  } catch {
+  } finally {
+    pollingAlerts = false;
+  }
+}
+setInterval(updateBell, 25000);
+document.addEventListener("visibilitychange", updateBell);
+function settings() {
+  const items = [
+    ["profile", "My profile", "Contact details and sign out"],
+    ...(canList()
+      ? [["listing", "Public listing", "Photo, address, services and map pin"]]
+      : []),
+    ...(clinic() && !me.parent
+      ? [
+          [
+            "practice/team",
+            "Practice settings",
+            "Departments, consultation fees and availability",
+          ],
+          ["ratings", "Patient feedback", "Ratings after visits"],
+        ]
+      : []),
+    ...(me.kind === "doctor" && !me.parent
+      ? [["affiliations", "Join a practice", "Apply to a hospital or clinic"]]
+      : []),
+    ["inbox", "Notifications", "Updates, email and reminders"],
+    ["assistant", "Care assistant", "Find a service or get help"],
+    [
+      "support",
+      me.kind === "admin" ? "Support queue" : "Customer support",
+      me.kind === "admin"
+        ? "Read and respond to tickets"
+        : "Get help from the Swastha team",
+    ],
+  ];
+  return (
+    heading("Settings", "Manage your account and get help.") +
+    '<div class="settingsList">' +
+    items
+      .map(([p, t, d]) =>
+        link(
+          p,
+          "<span><b>" +
+            t +
+            "</b><small>" +
+            d +
+            "</small></span><strong>↗</strong>",
+        ),
+      )
+      .join("") +
+    "</div>"
+  );
+}
+async function supportPage(id) {
+  const admin = me.kind === "admin";
+  const title = admin ? "Support queue" : "Customer support";
+  const warning =
+    "For app, account and payment issues only. Never share medical records, passwords or OTPs.";
+  const compose = (create) =>
+    modal(
+      create ? "New ticket" : "Reply",
+      "<p>" +
+        warning +
+        "</p>" +
+        (create ? input("subject", "Subject", "text", 'maxlength="90"') : "") +
+        '<label>Message<textarea name="body" required maxlength="1200"></textarea></label>',
+      async (b) => {
+        const t = await api("support", {
+          ...b,
+          id,
+          action: create ? "create" : "reply",
+        });
+        go("support/" + t.id);
+      },
+      "Send",
+    );
+  if (!id) {
+    const tickets = await api("support");
+    return (
+      heading(title, warning) +
+      '<div class="row">' +
+      (admin ? "" : btn("New ticket", () => compose(true), "primary")) +
+      btn("Refresh", () => render(true)) +
+      link("assistant", "Care assistant", "secondary") +
+      "</div>" +
+      filterBox +
+      '<div id="filtered">' +
+      (tickets
+        .map((t) =>
+          panel(
+            t.subject,
+            (admin ? roles[t.kind][0] + " · " : "") + date(t.updated),
+            link("support/" + t.id, "View conversation", "secondary"),
+            t.state,
+          ),
+        )
+        .join("") || panel("No tickets yet")) +
+      "</div>"
+    );
+  }
+  const t = await api("support/" + encodeURIComponent(id));
+  const closed = t.state === "Closed";
+  return (
+    heading(t.subject, warning) +
+    link("support", "← All tickets", "secondary") +
+    '<section class="conversation">' +
+    tag(t.state) +
+    t.messages
+      .map(
+        (m) =>
+          '<article class="' +
+          (m.mine ? "mine" : "theirs") +
+          '"><small>' +
+          esc(
+            (m.mine ? "You" : admin ? roles[t.kind][0] : "Swastha support") +
+              " · " +
+              date(m.created),
+          ) +
+          "</small><p>" +
+          esc(m.body) +
+          "</p></article>",
+      )
+      .join("") +
+    '<div class="row">' +
+    (closed ? "" : btn("Reply", () => compose(false), "primary")) +
+    btn(closed ? "Reopen" : "Mark resolved", () =>
+      change("support", { id, action: closed ? "reopen" : "close" }),
+    ) +
+    btn("Refresh", () => render(true)) +
+    "</div></section>"
+  );
+}
+
 function header(page) {
   let items = me ? [["dashboard", "Home"]] : [];
   if (["hospital", "reception", "head"].includes(me?.kind))
@@ -170,7 +323,6 @@ function header(page) {
   if (orgAdmin()) items.push(["staff", "Staff"], ["review", "Staff review"]);
   if (["accounts", "head"].includes(me?.kind) || me?.kind === "admin")
     items.push(["finance", "Finance"]);
-  if (me?.facility) items.push(["listing", "Listing"]);
   $(".sos").hidden = !me || me.kind !== "patient";
   if (me?.kind === "patient")
     items.push(["records", "My records"], ["find", "Find care"]);
@@ -179,7 +331,7 @@ function header(page) {
     items.push(["services", "Services"]);
     if (!mobilePatient) items.push(["join", "For providers"]);
   } else if (me.verified) {
-    items.push(["inbox", "Inbox"]);
+    if (me.kind === "admin") items.push(["support", "Support"]);
     if (
       ["patient", "coordinator", "reception", "clinic", "doctor"].includes(
         me.kind,
@@ -191,7 +343,6 @@ function header(page) {
         "orders",
         me.kind === "patient" ? "Tests & medicines" : "Orders",
       ]);
-    if (clinic()) items.push(["practice", "Practice"]);
     if (me.kind === "admin") items.push(["review", "Review"]);
   }
   $("#nav").className = "";
@@ -200,7 +351,11 @@ function header(page) {
     .join("");
   $("#controls").innerHTML =
     (me
-      ? link("profile", (me.sandbox ? "Test · " : "") + "Profile", "primary")
+      ? link(
+          "inbox",
+          '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-label="Notifications"><path d="M5 17h14l-1.4-3V9a5.6 5.6 0 0 0-11.2 0v5zM10 20q2 2 4 0"/></svg><span id="alertCount"></span>',
+          "bell",
+        ) + link("settings", "Settings", "primary")
       : link("login", "Sign in") + link("register", "Register", "primary")) +
     btn("Menu", () => $("#nav").classList.toggle("open"), "menu");
 }
@@ -1308,7 +1463,7 @@ function emergencyPanel() {
   );
 }
 
-function dashboard(unread = 0) {
+function dashboard() {
   const k = me.kind,
     patient = k === "patient",
     doctor = k === "doctor";
@@ -1323,21 +1478,13 @@ function dashboard(unread = 0) {
       k === "reception" ? "Ward availability" : "Hospital overview",
       "Capacity and hospital activity",
     );
-  add(
-    "inbox",
-    unread ? "Notifications · " + unread + " unread" : "Notifications",
-    "Updates, reminders and preferences",
-  );
-  add(
-    "assistant",
-    "Care assistant",
-    "Ask for directions around your workspace",
-  );
   if (patient || doctor)
-    add("messages", "Messages", "Chat during confirmed visits");
+    add(
+      "messages",
+      patient ? "Message your doctor" : "Patient messages",
+      "Confirmed visits only",
+    );
   if (patient) add("saved", "Saved care", "Return to your regular providers");
-  if (orgAdmin() || (doctor && !me.parent))
-    add("ratings", "Patient feedback", "Ratings after consultations");
   const main =
     k === "accounts"
       ? ["finance", "Collections"]
@@ -1362,9 +1509,9 @@ function dashboard(unread = 0) {
                         : ["orders", "Medicine orders"];
   const secondary = patient
     ? ["visits", "My appointments"]
-    : clinic()
-      ? ["practice", me.parent ? "My practice" : "Team & fees"]
-      : ["profile", "My profile"];
+    : clinic() && !me.parent
+      ? ["practice", "Team & fees"]
+      : ["settings", "Settings"];
   if (patient) {
     add(
       "find",
@@ -1405,12 +1552,6 @@ function dashboard(unread = 0) {
       "Consultations",
       "Open a confirmed patient by name or patient ID",
     );
-    if (!me.parent)
-      add(
-        "affiliations",
-        "Join a hospital or clinic",
-        "Apply for a position with a practice",
-      );
     add("orders", "Tests & medicines", "Orders during active appointments");
   }
   if (k === "lab")
@@ -1421,12 +1562,6 @@ function dashboard(unread = 0) {
     );
   if (k === "pharmacy")
     add("orders", "Pharmacy requests", "Review orders and update fulfilment");
-  if (me.facility)
-    add(
-      "listing",
-      "Practice listing",
-      "Photo, address, hours, services and map pin",
-    );
   if (k === "admin")
     add(
       "review",
@@ -1437,7 +1572,8 @@ function dashboard(unread = 0) {
     add("staff", "Staff access", "Invite team members and manage access");
   if (financial())
     add("finance", "Revenue & receipts", "Collections and commission");
-  add("profile", "My profile", "Private contact details and sign out");
+  if (k === "admin")
+    add("support", "Support queue", "Answer account and service questions");
   return (
     '<section class="welcome">' +
     tag((me.parent && k !== "head" ? "Staff · " : "") + roles[k][0]) +
@@ -1448,12 +1584,8 @@ function dashboard(unread = 0) {
     '<div class="row">' +
     link(main[0], main[1], "primary") +
     link(secondary[0], secondary[1], "secondary") +
+    link("assistant", "✦ Care assistant", "secondary") +
     "</div></section>" +
-    (patient
-      ? ""
-      : '<form class="card" id="guide"><label>Service finder · AI navigation<input name="query" type="search" required maxlength="160" placeholder="Try “appointment book” or “reports”"></label><small>Use service names only. No medical details. Suggestions run on Swastha and never diagnose or submit an action.</small>' +
-        err +
-        '<div class="row"><button class="action">Find a service</button><div class="row" id="suggestions" aria-live="polite"></div></div></form>') +
     '<div class="grid hub">' +
     cards.join("") +
     "</div>"
@@ -1913,6 +2045,7 @@ async function communications(page, section) {
               "Open",
               async () => {
                 await api("inbox", { action: "read", id: x.id });
+                focusVisit = x.page.startsWith("visits") ? x.reference : "";
                 go(x.page);
               },
               "primary",
@@ -1938,15 +2071,22 @@ async function communications(page, section) {
       return (
         heading(
           "Messages",
-          "Conversations close with the appointment. For emergencies call 112.",
+          me.kind === "patient"
+            ? "Talk to your assigned doctor during a confirmed visit. For account or booking help, contact support."
+            : "Only patients assigned to you appear here. Chat closes when their appointment ends.",
         ) +
+        link("support", "Customer support", "secondary") +
         filterBox +
         '<div id="filtered">' +
         (list
           .map((x) =>
             panel(
               x.partner,
-              date(x.starts),
+              [
+                me.kind === "patient" ? "Assigned doctor" : x.patient_code,
+                x.facility,
+                date(x.starts),
+              ].join(" · "),
               link("messages/" + x.id, "Open conversation", "primary"),
               x.unread ? x.unread + " new" : "Confirmed",
             ),
@@ -1963,7 +2103,7 @@ async function communications(page, section) {
     const data = await api("thread", { id: section });
     return (
       heading(
-        data.partner,
+        (me.kind === "patient" ? "Doctor · " : "Patient · ") + data.partner,
         "Closes when the visit ends or by " +
           date(data.expires) +
           ". For emergencies call 112.",
@@ -2087,7 +2227,7 @@ function bindCommunications() {
     form.onsubmit = (e) =>
       submitForm(e, async ({ query }) => {
         const links = await api("guide", { query });
-        let reply = "Choose a shortcut below.";
+        let reply = links[0]?.answer || "Choose a shortcut below.";
         if (links[0]?.page === "inbox")
           reply =
             (await api("inbox")).alerts.filter((a) => !a.archived && !a.seen)
@@ -2110,7 +2250,7 @@ function bindCommunications() {
         if (!links.length) {
           reply =
             "I can help with navigation. For medical questions contact a clinician.";
-          links.push({ page: "dashboard", label: "My dashboard" });
+          links.push({ page: "support", label: "Customer support" });
         }
         if (!form.isConnected) return;
         const out = $("#answers");
@@ -2130,6 +2270,18 @@ function bindCommunications() {
 }
 
 async function workspace(page, section) {
+  if (page === "settings") return settings();
+  if (page === "support") return supportPage(section);
+  if (
+    me.parent &&
+    me.kind === "doctor" &&
+    ["listing", "practice", "affiliations"].includes(page)
+  )
+    return panel(
+      "Managed by your organisation",
+      "Your address, department and fees are set by your hospital or clinic.",
+      link("profile", "View assignment", "primary"),
+    );
   if (
     ["inbox", "assistant"].includes(page) ||
     (page === "messages" && ["patient", "doctor"].includes(me.kind)) ||
@@ -2148,12 +2300,9 @@ async function workspace(page, section) {
   if (page === "finance" && financial()) return finance();
   if (page === "dashboard")
     return (
-      dashboard(
-        (await api("inbox")).alerts.filter((x) => !x.seen && !x.archived)
-          .length,
-      ) + (["hospital", "head"].includes(k) ? await overview() : "")
+      dashboard() + (["hospital", "head"].includes(k) ? await overview() : "")
     );
-  if (page === "listing" && me.facility) return listingEditor();
+  if (page === "listing" && canList()) return listingEditor();
   if (doctor && page === "records") return workspace("visits", "confirmed");
   if ((page === "records" && patient) || (page === "consult" && doctor)) {
     let data;
@@ -2348,9 +2497,7 @@ async function workspace(page, section) {
     });
     return (
       heading("My profile", "Manage your private contact details.") +
-      (me.facility
-        ? link("listing", "Edit practice photo & address ↗", "primary")
-        : "") +
+      link("settings", "← Settings", "secondary") +
       '<div class="profileGrid"><aside class="card identity"><span class="monogram">' +
       esc(initials) +
       "</span><h3>" +
@@ -2364,6 +2511,7 @@ async function workspace(page, section) {
       item("Phone", info.phone) +
       item("Blood group · self-reported", info.blood) +
       item("Specialty", me.specialty) +
+      item("Department", info.department) +
       item("Registration", info.registration) +
       item(
         "Practice",
@@ -2481,7 +2629,9 @@ async function workspace(page, section) {
           ? ""
           : k === "reception"
             ? link("overview", "Bed availability", "primary")
-            : link("practice", "Practice", "primary")) +
+            : doctor && me.parent
+              ? link("messages", "Patient messages", "secondary")
+              : link("settings", "Settings", "secondary")) +
       btn("Refresh", () => render(true)) +
       "</div>" +
       '<div class="tabs">' +
@@ -2506,6 +2656,10 @@ async function workspace(page, section) {
       (list
         .filter((v) => !section || section === "all" || v.status === section)
         .sort((a, b) => {
+          if (focusVisit && a.id !== b.id) {
+            if (a.id === focusVisit) return -1;
+            if (b.id === focusVisit) return 1;
+          }
           const rank = {
             requested: 0,
             confirmed: 1,
@@ -2534,10 +2688,17 @@ async function workspace(page, section) {
               .slice(0, 10) <= todayIST()
           ) {
             const status = v.attendance ? "Seen" : "Checked in";
-            buttons += btn("Mark " + status, () =>
-              confirmAction(status + "?", v.patient, () =>
-                change("arrival", { id, status }),
-              ),
+            buttons += btn(
+              status === "Seen" ? "Mark seen & complete" : "Check in",
+              () =>
+                confirmAction(
+                  status === "Seen" ? "Complete visit?" : "Check in?",
+                  v.patient +
+                    (status === "Seen"
+                      ? " · This closes the chart and chat immediately. Ensure the doctor has finished documentation."
+                      : ""),
+                  () => change("arrival", { id, status }),
+                ),
             );
           }
           const act = (s, a, d) =>
@@ -2586,19 +2747,21 @@ async function workspace(page, section) {
                 ),
             );
           if (doctor && v.can_open)
-            return link(
-              "consult/" + id,
-              "<div><small>" +
-                esc(v.patient_code) +
-                "</small><h3>" +
-                esc(v.patient) +
-                "</h3><p>" +
-                esc(date(v.starts) + " · " + v.facility) +
-                "</p></div><strong>Open patient ↗</strong>",
-              "patientLine",
+            return (
+              link(
+                "consult/" + id,
+                "<div><small>" +
+                  esc(v.patient_code) +
+                  "</small><h3>" +
+                  esc(v.patient) +
+                  "</h3><p>" +
+                  esc(date(v.starts) + " · " + v.facility) +
+                  "</p></div><strong>Open patient ↗</strong>",
+                "patientLine",
+              ) + link("messages/" + id, "Message patient", "secondary")
             );
           if (v.status === "completed") {
-            if (patient)
+            if (patient && v.has_note)
               buttons += btn("Read note", async () => {
                 const data = await api("visit", { id, action: "read" });
                 dialog.innerHTML =
@@ -2659,7 +2822,9 @@ async function workspace(page, section) {
             ? link("find", "Find care", "primary")
             : ["coordinator", "reception"].includes(k)
               ? ""
-              : link("practice", "Manage practice", "primary"),
+              : doctor && me.parent
+                ? ""
+                : link("settings", "Settings", "secondary"),
         )) +
       "</div>"
     );
@@ -2670,27 +2835,10 @@ async function workspace(page, section) {
       api("directory"),
       me.parent && doctor ? null : api("revenue"),
     ]);
-    if (me.parent && doctor)
-      return (
-        heading(
-          "Assigned practices",
-          "Your practice manages appointment slots and fees.",
-        ) +
-        members
-          .map((m) =>
-            panel(
-              m.name,
-              [m.department, m.specialty].filter(Boolean).join(" · "),
-              link("visits", "Appointments", "primary"),
-              m.active ? "Active" : "Pending",
-            ),
-          )
-          .join("")
-      );
     const own = d.facilities.find((f) => f.id === me.facility);
     return (
       heading("Practice", me.name) +
-      link("listing", "Edit photo & address", "secondary") +
+      link("settings", "Settings", "secondary") +
       panel(
         "₹" + rev.collected + " collected",
         rev.receipts + " offline receipts · Your own practice",
@@ -2801,7 +2949,7 @@ async function workspace(page, section) {
         .join("") ||
         panel(
           "No applications yet",
-          "Verified doctors can apply from Home → Join a practice.",
+          "Verified doctors can apply from Settings → Join a practice.",
         )) +
       (doctor && !me.parent
         ? link("affiliations", "Apply to a practice ↗", "secondary")
@@ -2975,7 +3123,7 @@ async function workspace(page, section) {
 const publicText = {
   privacy: [
     "Privacy notice · draft",
-    "Use sample information during testing. Appointment messages are stored on the server. Only the assigned doctor and patient can read them during the active visit. Notifications, delivery preferences, saved providers and ratings are stored. Opting in to email shares your address with Amazon SES for generic updates. Calendar exports remain on your device and do not update after cancellation. Location sorting runs on your device. A selected pharmacy can see the attached prescription and optional delivery details when you send a request. Swastha stores optional private profile details including self-reported blood group, uploaded PDFs, account details, visit requests, access logs, clinical text and activity logs. Practice photos, addresses, map pins and public contact details appear in the directory. Nearby sorting uses your location on this device. Directions open Google Maps with the destination. From confirmation your assigned doctor can view your medical history, including older uploads, until completion, cancellation, a Seen update or the end of the 30-minute slot, whichever comes first. A chosen lab or pharmacy receives your name and the relevant order. The service finder processes short navigation requests on our server. Avoid entering health data. Hospital administrators manage staff accounts. Hospital heads see operational and collection totals. A configured payment gateway receives the amount and a transaction reference. Downloaded files and records already sent to a provider are outside the appointment access window. Contact the operator for access, correction and deletion requests. Retention periods and the grievance contact must be confirmed before clinical use.",
+    "Support tickets are stored for review by Swastha administrators. Avoid medical or identity documents in support chats. Use sample information during testing. Appointment messages are stored on the server. Only the assigned doctor and patient can read them during the active visit. Notifications, delivery preferences, saved providers and ratings are stored. Opting in to email shares your address with Amazon SES for generic updates. Calendar exports remain on your device and do not update after cancellation. Location sorting runs on your device. A selected pharmacy can see the attached prescription and optional delivery details when you send a request. Swastha stores optional private profile details including self-reported blood group, uploaded PDFs, account details, visit requests, access logs, clinical text and activity logs. Practice photos, addresses, map pins and public contact details appear in the directory. Nearby sorting uses your location on this device. Directions open Google Maps with the destination. From confirmation your assigned doctor can view your medical history, including older uploads, until completion, cancellation, a Seen update or the end of the 30-minute slot, whichever comes first. A chosen lab or pharmacy receives your name and the relevant order. The service finder processes short navigation requests on our server. Avoid entering health data. Hospital administrators manage staff accounts. Hospital heads see operational and collection totals. A configured payment gateway receives the amount and a transaction reference. Downloaded files and records already sent to a provider are outside the appointment access window. Contact the operator for access, correction and deletion requests. Retention periods and the grievance contact must be confirmed before clinical use.",
   ],
   terms: [
     "Terms · draft",
@@ -3001,6 +3149,8 @@ async function render(keep = false) {
     careQuery = "";
   }
   header(page);
+  if (me) updateBell();
+  else alertUser = null;
   const home = ["home", "join", "services"].includes(page);
   $("#home").hidden = !home;
   work.hidden = home;
@@ -3078,7 +3228,7 @@ async function render(keep = false) {
     if (v !== epoch) return;
     work.innerHTML =
       html +
-      (me.kind === "patient"
+      (me.kind === "patient" && ["book", "find", "place"].includes(page)
         ? '<details class="ask"><summary>✦ AI booking help</summary><form id="guide"><strong>Care guide</strong><p>Choose a provider, select a doctor and request a date. Your provider confirms the time.</p><div id="suggestions" class="row" aria-live="polite">' +
           link("find", "Find care", "secondary") +
           link("visits", "My visits", "secondary") +

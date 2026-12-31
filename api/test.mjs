@@ -379,6 +379,12 @@ test("Swastha PostgreSQL workflows", async (t) => {
         const req = await Promise.all(
           ["pa", "pb"].map((x) => call(x, "book", data)),
         );
+        for (const who of ["desk", "doc", "hb", "ha"]) {
+          const alerts = (await call(who, "inbox")).alerts.filter((x) =>
+            req.some((r) => r.id === x.reference),
+          );
+          assert.equal(alerts.length, who === "desk" ? 2 : 0);
+        }
         const queue = await call("desk", "requests");
         assert.equal(queue.length, 2);
         assert.equal(queue[0].suggested, time);
@@ -392,6 +398,11 @@ test("Swastha PostgreSQL workflows", async (t) => {
         owner = results[0] === 201 ? "pa" : "pb";
         other = owner === "pa" ? "pb" : "pa";
         v = (await call(owner, "visits"))[0].id;
+        for (const who of [owner, "doc", other])
+          assert.equal(
+            (await call(who, "inbox")).alerts.some((x) => x.reference === v),
+            who !== other,
+          );
       },
     );
     await t.test("Organisation and patient separation", async () => {
@@ -622,6 +633,15 @@ test("Swastha PostgreSQL workflows", async (t) => {
         assert.equal((await pdf("desk", "file/" + report.id)).status, 403);
         await call("desk", "arrival", { id: v, status: "Checked in" });
         await call("desk", "arrival", { id: v, status: "Seen" });
+        await call("desk", "arrival", { id: active, status: "Seen" });
+        const done = (await call(owner, "visits")).find((x) => x.id === active);
+        assert.equal(done.status, "completed");
+        assert.equal(done.has_note, false);
+        await call("doc", "records?visit=" + active, undefined, 403);
+        await db.query(
+          "update scheduling.visits set status='confirmed',attendance='Checked in' where id=$1",
+          [active],
+        );
         await call("desk", "arrival", { id: v, status: "Checked in" }, 403);
 
         assert.equal((await pdf(owner, "receipt/" + v)).status, 200);
@@ -867,6 +887,20 @@ test("Swastha PostgreSQL workflows", async (t) => {
           checked: true,
         });
         await call("clinicstaff", "login", { email, password });
+        for (const who of ["unitdoctor", "clinicstaff"]) {
+          await call(who, "listing", undefined, 403);
+          await call(who, "listing", {}, 403);
+          await call(who, "manage", { action: "price" }, 403);
+          assert.ok(
+            !(await call(who, "guide", { query: "address" })).some(
+              (x) => x.page === "listing",
+            ),
+          );
+        }
+        assert.equal(
+          (await call("clinicstaff", "profile")).department,
+          "General",
+        );
         for (const who of ["unitdoctor", "clinicstaff"])
           await call(who, "records?visit=" + active, undefined, 403);
       },
@@ -935,6 +969,36 @@ test("Swastha PostgreSQL workflows", async (t) => {
         await reminders(now);
         await reminders(now);
         assert.equal(await count(), 1);
+      },
+    );
+    await t.test(
+      "Support tickets isolate users, notify the responder and enforce closure",
+      async () => {
+        const { id } = await call("pa", "support", {
+          action: "create",
+          subject: "Booking help",
+          body: "Can I change a date?",
+        });
+        await call("pb", "support/" + id, undefined, 403);
+        await call("ha", "support", { action: "reply", id, body: "test" }, 403);
+        assert.ok((await call("admin", "support")).some((t) => t.id === id));
+        await call("admin", "support", {
+          action: "reply",
+          id,
+          body: "Check visits",
+        });
+        assert.equal((await call("pa", "support/" + id)).messages.length, 2);
+        assert.ok(
+          (await call("pa", "inbox")).alerts.some((x) => x.reference === id),
+        );
+        await call("pa", "support", { action: "close", id });
+        await call(
+          "admin",
+          "support",
+          { action: "reply", id, body: "test" },
+          403,
+        );
+        await call("pa", "support", { action: "reopen", id });
       },
     );
     await t.test("Notification ownership and preferences", async () => {

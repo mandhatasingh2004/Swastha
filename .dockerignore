@@ -14,3 +14,5 @@
 !client/build/web/**
 !portal/
 !portal/**
+!api/mobile-release/
+!api/mobile-release/**

@@ -3,3 +3,5 @@ api/node_modules/
 api/dist/
 .env*
 .tools/
+api/mobile-release/*.apk
+*.p12

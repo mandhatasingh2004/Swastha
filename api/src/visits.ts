@@ -37,7 +37,7 @@ class Visits {
     );
     return (
       await db.query(
-        `select (select rating from connect.feedback where visit=v.id and v.patient=$1) rating,v.attendance,(f.owner_id=$1 or f.id is not distinct from $2) as "ownPractice",v.id,v.status,v.starts,s.fee,s.facility facility_id,(select method from scheduling.receipts where visit=v.id) method,exists(select 1 from scheduling.checkout where visit=v.id and state not in ('expired','cancelled')) checkout,exists(select 1 from scheduling.receipts where visit=v.id) paid,p.patient_code,p.name patient,d.name doctor,f.name facility,f.address,f.city,f.lat,f.lng,(s.doctor=$1 and ${activeVisit}) as can_open` +
+        `select (select rating from connect.feedback where visit=v.id and v.patient=$1) rating,exists(select 1 from clinical.notes n where n.visit=v.id) has_note,v.attendance,(f.owner_id=$1 or f.id is not distinct from $2) as "ownPractice",v.id,v.status,v.starts,s.fee,s.facility facility_id,(select method from scheduling.receipts where visit=v.id) method,exists(select 1 from scheduling.checkout where visit=v.id and state not in ('expired','cancelled')) checkout,exists(select 1 from scheduling.receipts where visit=v.id) paid,p.patient_code,p.name patient,d.name doctor,f.name facility,f.address,f.city,f.lat,f.lng,(s.doctor=$1 and ${activeVisit}) as can_open` +
           joins +
           `join identity.accounts p on p.id=v.patient join identity.accounts d on d.id=s.doctor where v.patient=$1 or s.doctor=$1 or f.owner_id=$1 or f.id=$2 order by v.starts desc`,
         [a.id, ["reception", "coordinator"].includes(a.kind) ? a.parent : null],

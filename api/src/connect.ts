@@ -88,11 +88,20 @@ export class Connect implements OnModuleInit, OnModuleDestroy {
   onModuleDestroy() {
     clearInterval(this.timer);
   }
+  @Get("updates") async updates(@Req() r: any) {
+    const a = await user(r);
+    return (
+      await db.query(
+        "select count(*)::int unread,(array_agg(id order by created desc,id desc))[1] latest,(array_agg(title order by created desc,id desc))[1] title from connect.alerts where account=$1 and not seen and not archived",
+        [a.id],
+      )
+    ).rows[0];
+  }
   @Get("inbox") async inbox(@Req() r: any) {
     const a = await user(r);
     const [alerts, prefs] = await Promise.all([
       db.query(
-        "select id,category,title,page,created,seen,archived,mail from connect.alerts where account=$1 order by created desc limit 200",
+        "select id,reference,category,title,page,created,seen,archived,mail from connect.alerts where account=$1 order by created desc limit 200",
         [a.id],
       ),
       db.query("select email,remind from connect.prefs where account=$1", [
@@ -147,7 +156,7 @@ export class Connect implements OnModuleInit, OnModuleDestroy {
     check(["patient", "doctor"].includes(a.kind));
     return (
       await db.query(
-        `select v.id,v.starts,case when v.patient=$1 then d.name else p.name end partner,(select count(*)::int from connect.messages m where m.visit=v.id and m.recipient=$1 and m.opened is null) unread` +
+        `select v.id,v.starts,(select name from directory.facilities where id=s.facility) facility,p.patient_code,case when v.patient=$1 then d.name else p.name end partner,(select count(*)::int from connect.messages m where m.visit=v.id and m.recipient=$1 and m.opened is null) unread` +
           shared +
           " order by v.starts",
         [a.id],

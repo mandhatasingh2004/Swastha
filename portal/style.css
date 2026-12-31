@@ -1649,3 +1649,14 @@ dialog .row {
 .conversation form{margin:15px 0}
 #filterList{max-width:700px;margin:18px 0;display:block}
 #filtered [hidden],#filtered>[hidden]{display:none}
+
+.controls .bell{display:inline-flex;align-items:center;justify-content:center;position:relative;min-width:42px;padding:9px}
+#alertCount:not(:empty){position:absolute;top:-5px;right:-5px;min-width:19px;padding:2px 5px;border-radius:20px;background:#c0fc3c;color:#102521;font:700 12px/16px system-ui}
+.settingsList{max-width:780px;margin-top:28px;border-top:1px solid #ffffff28}
+.settingsList a{display:flex;align-items:center;justify-content:space-between;padding:21px 8px;border-bottom:1px solid #ffffff28;transition:background .15s}
+.settingsList a:hover,.settingsList a:focus-visible{background:#18322e}
+.settingsList b{font-size:1.13rem}
+.settingsList strong{color:#c0fc3c}
+.settingsList small{display:block;color:#c1c9c6;margin-top:6px;line-height:1.45}
+.conversation article{overflow-wrap:anywhere}
+@media(max-width:460px){.controls .bell{min-width:34px;padding:5px}.controls .primary{padding-inline:10px}}

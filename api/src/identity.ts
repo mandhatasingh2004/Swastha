@@ -440,11 +440,11 @@ class Identity {
     const a = await user(r);
     return (
       await db.query(
-        `select a.email,a.registration,f.name facility,f.city practice_city,f.address,
+        `select a.email,a.registration,f.name facility,f.city practice_city,f.address,m.department,
  p.blood,p.preferred,p.phone,p.city,p.birthday::text,p.emergency_name,p.emergency_phone
- from identity.accounts a left join directory.facilities f on f.owner_id=a.id
+ from identity.accounts a left join directory.facilities f on f.id=$2 left join directory.memberships m on m.facility=f.id and m.doctor=a.id and m.active
  left join identity.profiles p on p.account=a.id where a.id=$1`,
-        [a.id],
+        [a.id, a.kind === "doctor" && a.parent ? a.parent : a.facility],
       )
     ).rows[0];
   }

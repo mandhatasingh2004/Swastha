@@ -17,7 +17,7 @@ export const available = `from scheduling.slots s join directory.facilities f on
 class Directory {
   @Get("listing") async listing(@Req() r: any) {
     const a = await user(r);
-    check(a.facility);
+    check(a.facility && !(a.parent && a.kind === "doctor"));
     return (
       await db.query(
         "select id,name,city,address,about,hours,contact,departments,lat,lng,photo is not null as pictured from directory.facilities where owner_id=$1",
@@ -44,7 +44,11 @@ class Directory {
   }
   @Post("listing") async edit(@Req() r: any, @Body() b: any) {
     const a = await user(r);
-    check(a.facility && !("id" in b || "owner_id" in b));
+    check(
+      a.facility &&
+        !(a.parent && a.kind === "doctor") &&
+        !("id" in b || "owner_id" in b),
+    );
     const optional = (v: any, max: number) =>
       v == null || v === "" ? null : field(v, max);
     const contact = optional(b.contact, 24)?.replace(/[ ()-]/g, "") || null;
@@ -155,7 +159,7 @@ class Directory {
   }
   @Post("manage") async manage(@Req() r: any, @Body() b: any) {
     const a = await user(r);
-    check(a.verified);
+    check(a.verified && !(a.parent && a.kind === "doctor"));
     const id = uuid(b.id);
     return tx(async (c) => {
       switch (b.action) {

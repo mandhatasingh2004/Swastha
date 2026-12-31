@@ -21,15 +21,20 @@ BEGIN
 IF TG_TABLE_SCHEMA='scheduling' AND TG_TABLE_NAME='visits' THEN
 select doctor into doc from scheduling.slots where id=new.slot;
 IF TG_OP='INSERT' OR old.status is distinct from new.status THEN
-perform connect.alert(new.patient,'Appointment','Appointment '||new.status,'visits');
-perform connect.alert(doc,'Appointment','Appointment '||new.status,'visits');
-IF new.status='completed' THEN perform connect.alert(new.patient,'Records','Your visit note is available','records'); END IF;
-ELSIF new.attendance='Checked in' THEN perform connect.alert(doc,'Appointment','A patient has checked in','visits/confirmed'); END IF;
+perform connect.alert(new.patient,'Appointment','Appointment '||new.status||' · '||to_char(new.starts at time zone 'Asia/Kolkata','DD Mon, HH24:MI')||' IST','visits/'||new.status,new.id);
+IF new.status<>'requested' THEN
+perform connect.alert(doc,'Appointment','Appointment '||new.status||' · '||to_char(new.starts at time zone 'Asia/Kolkata','DD Mon, HH24:MI')||' IST','visits/'||new.status,new.id);
+END IF;
+IF new.status='cancelled' THEN
+perform connect.alert(t.account,'Appointment','Confirmed time cancelled','visits/cancelled',new.id) from identity.staff t join scheduling.slots s on s.facility=t.facility where s.id=new.slot and not t.revoked and t.kind in ('reception','coordinator');
+END IF;
+IF new.status='completed' AND exists(select 1 from clinical.notes where visit=new.id) THEN perform connect.alert(new.patient,'Records','Your visit note is available','records'); END IF;
+ELSIF new.attendance='Checked in' THEN perform connect.alert(doc,'Appointment','Patient checked in · '||to_char(new.starts at time zone 'Asia/Kolkata','HH24:MI')||' IST','visits/confirmed',new.id); END IF;
 ELSIF TG_TABLE_NAME='receipts' THEN
 select patient into who from scheduling.visits where id=new.visit;
 perform connect.alert(who,'Payments','Your receipt is ready','records');
 ELSIF TG_TABLE_NAME='messages' THEN
-perform connect.alert(new.recipient,'Messages','New appointment message','messages');
+perform connect.alert(new.recipient,'Messages','New appointment message','messages/'||new.visit,new.visit);
 ELSIF TG_TABLE_SCHEMA='clinical' THEN
 select patient into who from scheduling.visits where id=new.visit;
 IF TG_OP='INSERT' OR old.state is distinct from new.state THEN
@@ -39,8 +44,10 @@ ELSIF new.paid_at is not null THEN perform connect.alert(who,'Payments','Order p
 ELSE
 IF new.state='pending' THEN
 perform connect.alert(new.patient,'Appointment','Date request received','visits/requested');
-perform connect.alert(a.id,'Appointment','Appointment request waiting','visits/requested') from directory.facilities f join identity.accounts a on a.id=f.owner_id where f.id=new.facility and a.kind in ('clinic','doctor');
-perform connect.alert(t.account,'Appointment','Appointment request waiting','visits/requested') from identity.staff t where t.facility=new.facility and not t.revoked and t.kind in ('reception','coordinator');
+perform connect.alert(a.id,'Appointment','Assign a time · '||to_char(new.day,'DD Mon YYYY'),'visits/requested',new.id) from directory.facilities f join identity.accounts a on a.id=f.owner_id where f.id=new.facility and a.kind in ('clinic','doctor');
+perform connect.alert(t.account,'Appointment','Assign a time · '||to_char(new.day,'DD Mon YYYY'),'visits/requested',new.id) from identity.staff t where t.facility=new.facility and not t.revoked and t.kind in ('reception','coordinator');
+ELSIF new.state='cancelled' THEN
+perform connect.alert(t.account,'Appointment','Date request withdrawn','visits/cancelled',new.id) from identity.staff t where t.facility=new.facility and not t.revoked and t.kind in ('reception','coordinator');
 ELSIF new.state='declined' THEN perform connect.alert(new.patient,'Appointment','Date request declined','visits/declined'); END IF;
 END IF;
 RETURN new;

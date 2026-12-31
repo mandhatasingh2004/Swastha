@@ -1,8 +1,34 @@
 import { Controller, Post, Body, Req } from "@nestjs/common";
+import { chooseRoute } from "./model.js";
 import { user } from "./identity.js";
 import { field } from "./db.js";
 // Nearest-example intent classifier. No medical advice or tools.
+const answers: Record<string, string> = {
+  support:
+    "Create a ticket for a booking, payment or account issue. Replies appear in Notifications.",
+  book: "Select a provider and doctor, then request a date. The practice assigns the time and sends a confirmation.",
+  visits:
+    "Open Appointments to check the status. A date request waits for a confirmed time.",
+  records:
+    "Open My records for reports and visit PDFs. You can also upload a photo or PDF.",
+  messages:
+    "Once confirmed, the patient and assigned doctor can chat until the visit ends. Use Customer support for account issues.",
+  orders:
+    "Open Tests & medicines to send a doctor's order to a lab or pharmacy and track its status.",
+  inbox: "Open the bell to read updates or manage reminders.",
+  listing: "Go to Settings → Public listing to update your practice details.",
+  profile:
+    "Open Settings → My profile for your contact information and account details.",
+  find: "Choose Hospitals, Clinics or Doctors. Use Near me to sort by distance.",
+};
 const corpus = [
+  [
+    "patient doctor clinic hospital lab pharmacy admin reception coordinator accounts nurse head",
+    "support",
+    "Customer support",
+    "support help customer complaint refund issue problem madad dikkat shikayat ticket team payment failed",
+  ],
+
   [
     "patient hospital clinic doctor reception head admin lab pharmacy nurse coordinator accounts",
     "inbox",
@@ -142,8 +168,9 @@ const weights = new Map(
 export class Guide {
   @Post("guide") async suggest(@Req() r: any, @Body() b: any) {
     const a = await user(r);
-    const terms = new Set(
+    const terms = new Set<string>(
       field(b.query, 160)
+        .replace(/मदद|शिकायत|समस्या/g, " support ")
         .replace(/अस्पताल|हॉस्पिटल/g, " hospital ")
         .replace(/डॉक्टर/g, " doctor ")
         .replace(/अपॉइंटमेंट|बुकिंग/g, " appointment ")
@@ -158,7 +185,7 @@ export class Guide {
     );
     if (["emergency", "accident", "ambulance", "sos"].some((t) => terms.has(t)))
       return [{ page: "emergency", label: "Emergency assistance · 112" }];
-    return corpus
+    const options = corpus
       .map(([roles, page, label], i) => {
         const tokens = [...docs[i]];
         const score =
@@ -175,11 +202,26 @@ export class Guide {
           !(
             a.parent &&
             a.kind === "doctor" &&
-            ["finance", "affiliations"].includes(x.page)
+            ["finance", "affiliations", "listing", "practice"].includes(x.page)
           ),
       )
       .sort((x, y) => y.score - x.score)
       .slice(0, 3)
-      .map(({ page, label }) => ({ page, label }));
+      .map(({ page, label }) => ({
+        page,
+        label,
+        answer:
+          page === "records" && a.kind === "doctor"
+            ? "Open an assigned patient from confirmed appointments to view the chart."
+            : page === "support" && a.kind === "admin"
+              ? "Open the queue to reply to unresolved tickets."
+              : answers[page],
+      }));
+    const best = await chooseRoute(
+      [...terms].filter((t) => weights.has(t)),
+      options.map((x) => x.label),
+    );
+    if (best) options.unshift(...options.splice(best, 1));
+    return options;
   }
 }

@@ -185,7 +185,7 @@ on conflict(doctor,starts) do update set fee=s.fee where s.facility=excluded.fac
       check(
         (
           await c.query(
-            `update scheduling.visits v set attendance=$1 from scheduling.slots s where s.id=v.slot and s.facility=$2 and v.id=$3 and v.status in ('confirmed','completed') and (v.starts at time zone 'Asia/Kolkata')::date<=(now() at time zone 'Asia/Kolkata')::date and (($1='Checked in' and attendance is null) or ($1='Seen' and attendance='Checked in'))`,
+            `update scheduling.visits v set attendance=$1,status=case when $1='Seen' then 'completed' else v.status end from scheduling.slots s where s.id=v.slot and s.facility=$2 and v.id=$3 and v.status in ('confirmed','completed') and (v.starts at time zone 'Asia/Kolkata')::date<=(now() at time zone 'Asia/Kolkata')::date and (($1='Checked in' and attendance is null) or ($1='Seen' and attendance='Checked in'))`,
             [b.status, org, uuid(b.id)],
           )
         ).rowCount,

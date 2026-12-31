@@ -98,10 +98,11 @@ Widget visitsView(Hub h) {
               if (v['status'] == 'completed')
                 Wrap(
                   children: [
-                    TextButton(
-                      onPressed: () => pdf(h, 'visit', v['id']),
-                      child: const Text('Visit PDF'),
-                    ),
+                    if (v['has_note'] != false)
+                      TextButton(
+                        onPressed: () => pdf(h, 'visit', v['id']),
+                        child: const Text('Visit PDF'),
+                      ),
                     if (v['paid'] == true)
                       TextButton(
                         onPressed: () => pdf(h, 'receipt', v['id']),
@@ -322,7 +323,28 @@ Widget profileView(Hub h) => feed([
     h.inbox,
   ),
   gap(10),
-  rowItem(Icons.forum_outlined, 'Messages', 'Active appointments only', h.chat),
+  rowItem(
+    Icons.forum_outlined,
+    'Message your doctor',
+    'Only during confirmed visits',
+    h.chat,
+  ),
+  gap(10),
+  rowItem(
+    Icons.help_outline,
+    'Customer support',
+    'Account, booking and payment issues',
+    () => h.show(Support(h)),
+  ),
+  if (defaultTargetPlatform == TargetPlatform.android) ...[
+    gap(10),
+    rowItem(
+      Icons.system_update,
+      h.release == null ? 'Check for updates' : 'Update Swastha Care',
+      h.release == null ? 'Android · 2.1.0' : h.release!['versionName'],
+      () => h.release == null ? h.checkVersion(true) : h.install(),
+    ),
+  ],
   gap(10),
   rowItem(
     Icons.auto_awesome_outlined,
@@ -666,7 +688,20 @@ class _Notifications extends State<Notifications> {
                 if (!c.mounted) return;
                 Navigator.pop(c);
                 final p = a['page'];
-                if (p == 'messages') {
+                if (p.startsWith('support/')) {
+                  h.show(Support(h, id: p.split('/').last));
+                } else if (p.startsWith('messages/')) {
+                  await h.reload(['threads']);
+                  if (!h.mounted) return;
+                  final t = h
+                      .list('threads')
+                      .where((x) => x['id'] == p.split('/').last);
+                  if (t.isEmpty) {
+                    h.chat();
+                  } else {
+                    h.show(Thread(h, t.first['id'], t.first['partner']));
+                  }
+                } else if (p == 'messages') {
                   h.chat();
                 } else if (p.startsWith('orders')) {
                   h.orders();
@@ -705,8 +740,12 @@ class _Conversations extends State<Conversations> {
 
   @override
   Widget build(BuildContext c) => page(
-    'Messages',
+    'Message your doctor',
     feed([
+      sub(
+        'Only you and the assigned doctor can read this chat. Access ends with the visit.',
+      ),
+      gap(),
       h.status(['threads']),
       if (h.unavailable.contains('threads'))
         sub('Messaging is not available on this server yet.')
@@ -720,7 +759,7 @@ class _Conversations extends State<Conversations> {
         rowItem(
           Icons.person_outline,
           t['partner'],
-          join([fmt(t['starts']), '${t["unread"]} unread']),
+          join([t['facility'], fmt(t['starts']), '${t["unread"]} unread']),
           () async {
             await push(c, Thread(h, t['id'], t['partner']));
             if (mounted) load();
@@ -917,6 +956,8 @@ class _Guide extends State<Guide> {
     final h = widget.h;
     Navigator.pop(context);
     switch (dest.split('/').first) {
+      case 'support':
+        h.show(Support(h));
       case 'inbox':
         h.inbox();
       case 'messages':
@@ -963,11 +1004,15 @@ class _Guide extends State<Guide> {
           ),
         ),
       ),
+      TextButton(
+        onPressed: () => visit('support'),
+        child: const Text('Contact customer support'),
+      ),
       for (final l in links) ...[
         rowItem(
           Icons.arrow_outward,
           l['label'],
-          'Open service',
+          l['answer'] ?? 'Open service',
           () => visit(l['page']),
         ),
         gap(),

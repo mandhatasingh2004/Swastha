@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
 part 'care.dart';
+part 'support.dart';
 part 'activity.dart';
 
 const ink = Color(0xff102521),
@@ -670,6 +671,91 @@ class Hub extends State<Patient> {
   void initState() {
     super.initState();
     reload(sources.first);
+    checkVersion();
+    updates = Timer.periodic(const Duration(seconds: 25), (_) => poll());
+  }
+
+  Timer? updates;
+  Data? release;
+  bool checking = false;
+  Future<void> checkVersion([bool manual = false]) async {
+    if (checking || defaultTargetPlatform != TargetPlatform.android) return;
+    checking = true;
+    try {
+      final installed = await device.invokeMethod<int>('version');
+      final data = await api.call('mobile/release');
+      if (!mounted || installed == null) return;
+      setState(() => release = data['versionCode'] > installed ? data : null);
+      if (manual && release == null) {
+        toast(context, 'Up to date · Build $installed');
+      }
+    } catch (_) {
+      if (mounted && manual) {
+        toast(context, 'Unable to check for updates. Try again later.');
+      }
+    } finally {
+      checking = false;
+    }
+  }
+
+  Future<void> install() async {
+    final next = release;
+    if (next == null) return;
+    if (!await confirm(
+          context,
+          'Update to ${next["versionName"]}?',
+          next['notes'],
+          'Update',
+        ) ||
+        !mounted) {
+      return;
+    }
+    await run(() async {
+      toast(context, 'Downloading and checking update…');
+      final started = await device.invokeMethod<bool>('update', next['sha256']);
+      if (mounted && started != true) {
+        toast(
+          context,
+          'Allow installs from Swastha Care, then tap Update again.',
+        );
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    updates?.cancel();
+    super.dispose();
+  }
+
+  bool polling = false;
+  Future<void> poll() async {
+    if (polling ||
+        !mounted ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    polling = true;
+    try {
+      final info = await api.call('updates');
+      if (!mounted) return;
+      final latest = info['latest'];
+      final alerts = cache['inbox']?['alerts'] as List? ?? [];
+      final unread = alerts.where((x) => !x['seen'] && !x['archived']);
+      final fresh = latest != null && !alerts.any((x) => x['id'] == latest);
+      if (fresh || unread.length != info['unread']) {
+        await reload([
+          'inbox',
+          if (fresh) ...['visits', 'requests'],
+        ]);
+        if (mounted && fresh && !failures.containsKey('inbox')) {
+          toast(context, info['title']);
+        }
+      }
+    } catch (_) {
+    } finally {
+      polling = false;
+    }
   }
 
   Future<void> reload(Iterable<String> keys) async {
@@ -865,6 +951,13 @@ class Hub extends State<Patient> {
         .where((a) => !a['seen'] && !a['archived'])
         .length;
     return feed([
+      if (release != null) ...[
+        action(
+          'Update Swastha Care · ${release!["versionName"]}',
+          working ? null : install,
+        ),
+        gap(),
+      ],
       Row(
         children: [
           GestureDetector(

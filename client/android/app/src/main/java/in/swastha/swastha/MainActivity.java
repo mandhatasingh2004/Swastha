@@ -66,6 +66,8 @@ public class MainActivity extends FlutterActivity {
             pending=result;
             try {
                 switch(call.method) {
+                    case "update": update((String)call.arguments);break;
+                    case "version": finishRequest(getPackageManager().getPackageInfo(getPackageName(),0).versionCode,null);break;
                     case "open":
                         Uri uri=Uri.parse((String)call.arguments);
                         boolean phone="tel:112".equals(uri.toString());
@@ -114,5 +116,56 @@ public class MainActivity extends FlutterActivity {
     @Override public void onDestroy(){
         if(pending!=null)finishRequest(null,"Activity closed.");
         super.onDestroy();
+    }
+    // Private distribution only. Android requires explicit user confirmation.
+    @SuppressWarnings("deprecation")
+    private void update(String digest) throws Exception {
+        if (!digest.matches("[a-f0-9]{64}")) throw new IllegalArgumentException();
+        if (android.os.Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:" + getPackageName())));
+            finishRequest(false,null);
+            return;
+        }
+        new Thread(() -> {
+            try {
+                java.io.File dir = new java.io.File(getCacheDir(),"updates");
+                dir.mkdirs();
+                java.io.File apk = new java.io.File(dir,"patient.apk");
+                java.net.HttpURLConnection conn = (java.net.HttpURLConnection)
+                    new java.net.URL("https://swastha.up.railway.app/api/mobile/apk").openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(30000);
+                java.security.MessageDigest sha = java.security.MessageDigest.getInstance("SHA-256");
+                try {
+                    if (conn.getResponseCode()!=200) throw new java.io.IOException();
+                    try(InputStream input=conn.getInputStream(); OutputStream output=new java.io.FileOutputStream(apk)){
+                        byte[] buffer=new byte[65536];
+                        int total=0;
+                        for(int n;(n=input.read(buffer))!=-1;){
+                            if((total+=n)>125829120) throw new java.io.IOException();
+                            output.write(buffer,0,n);
+                            sha.update(buffer,0,n);
+                        }
+                    }
+                } finally { conn.disconnect(); }
+                if(!String.format("%064x",new java.math.BigInteger(1,sha.digest())).equals(digest)) throw new SecurityException();
+                android.content.pm.PackageManager pm=getPackageManager();
+                android.content.pm.PackageInfo installed=pm.getPackageInfo(getPackageName(),64);
+                android.content.pm.PackageInfo next=pm.getPackageArchiveInfo(apk.getAbsolutePath(),64);
+                if(next==null || !getPackageName().equals(next.packageName) || next.versionCode<=installed.versionCode ||
+                    installed.signatures==null || installed.signatures.length==0 ||
+                    !java.util.Arrays.equals(installed.signatures,next.signatures)) throw new SecurityException();
+                Uri content=androidx.core.content.FileProvider.getUriForFile(this,getPackageName()+".updates",apk);
+                runOnUiThread(()->{
+                    try{
+                        startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(content,"application/vnd.android.package-archive")
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                        finishRequest(true,null);
+                    }catch(Exception e){finishRequest(null,"Could not start installer.");}
+                });
+            }catch(Exception e){runOnUiThread(()->finishRequest(null,"Update failed verification or download."));}
+        }).start();
     }
 }
