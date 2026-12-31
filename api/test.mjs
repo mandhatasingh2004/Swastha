@@ -126,6 +126,10 @@ test("Swastha PostgreSQL workflows", async (t) => {
             [auth.secret.base32, ids.admin],
           );
           await call(name, "login", fields, 401);
+          if (Date.now() % 30000 > 25000)
+            await new Promise((resolve) =>
+              setTimeout(resolve, 30100 - (Date.now() % 30000)),
+            );
           await call(name, "login", { ...fields, code: auth.generate() });
         } else if (kind === "patient") {
           await call(name, "login", fields, 401);
@@ -185,6 +189,63 @@ test("Swastha PostgreSQL workflows", async (t) => {
         f = Object.fromEntries(
           (await call("pa", "directory")).facilities.map((x) => [x.name, x.id]),
         );
+      },
+    );
+    await t.test(
+      "Only patient accounts can use the app or mobile website",
+      async () => {
+        const post = (path, name, headers = {}, kind = "patient") =>
+          fetch(root + path, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...headers },
+            body: JSON.stringify({
+              kind,
+              email: name + "@test.invalid",
+              password: "long-enough-password",
+            }),
+          });
+        const native = { "x-native": "1" };
+        for (const who of ["doc", "ha", "hb", "shop", "lab", "admin"]) {
+          const r = await post("login", who, native);
+          assert.equal(r.status, 401);
+          assert.equal(r.headers.get("set-cookie"), null);
+          assert.equal((await r.json()).token, undefined);
+        }
+        for (const path of ["register", "staff/activate", "owner/setup"])
+          assert.equal(
+            (await post(path, "forbidden", native, "doctor")).status,
+            401,
+          );
+        assert.equal(
+          (
+            await post("login", "doc", {
+              "user-agent": "Mozilla/5.0 (iPhone) Mobile",
+            })
+          ).status,
+          401,
+        );
+        assert.equal(
+          (
+            await fetch(root + "me", {
+              headers: { cookie: cookies.doc, ...native },
+            })
+          ).status,
+          401,
+        );
+        const r = await post("login", "pa", native);
+        assert.equal(r.status, 201);
+        const headers = {
+          ...native,
+          Authorization: "Bearer " + (await r.json()).token,
+        };
+        const me = await (await fetch(root + "me", { headers })).json();
+        assert.equal(me.kind, "patient");
+        assert.equal((await fetch(root + "finance", { headers })).status, 403);
+        assert.equal(
+          (await post("login", "pa", { "sec-ch-ua-mobile": "?1" })).status,
+          201,
+        );
+        assert.equal((await call("doc", "me")).kind, "doctor");
       },
     );
     const starts = new Date(

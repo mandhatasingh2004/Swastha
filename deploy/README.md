@@ -22,4 +22,4 @@ The application template requires existing infrastructure. It starts with zero t
 | Providers | Aggregate ratings after three responses, collection CSV with commission and net amounts |
 | Assistant | Local intent matching, English and Hindi shortcuts, next confirmed visit, unread summary, active conversation count, clear chat |
 
-The web portal has the full workflows. Android uses the native portal for visits, inbox and sending messages. Some details including conversation history and record pages open in the external browser and may require a separate sign-in. The assistant only navigates services. It does not make clinical decisions.
+Patients can access their appointments, inbox, messaging, orders and document library directly in Flutter. Staff workspaces require desktop web. Native clients store session tokens in memory only. The assistant only navigates services. It does not make clinical decisions.

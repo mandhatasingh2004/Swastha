@@ -25,6 +25,21 @@ function derive(p: string, s: string) {
   );
 }
 const digest = (s: string) => createHash("sha256").update(s).digest("hex");
+// Client hints select the supported interface. Role and tenant permissions
+// always come from the verified account, never the client.
+function enforceChannel(req: any, kind: string) {
+  const h = req.headers;
+  if (
+    kind !== "patient" &&
+    (h["x-native"] === "1" ||
+      h.authorization?.startsWith("Bearer ") ||
+      h["sec-ch-ua-mobile"] === "?1" ||
+      /Android|iPhone|iPad|iPod|Mobile/i.test(h["user-agent"] || ""))
+  )
+    throw new UnauthorizedException(
+      "This account uses the desktop website. The mobile app is for patients.",
+    );
+}
 const token = (r: any) =>
   r.headers.authorization?.replace(/^Bearer /, "") ||
   r.headers.cookie?.match(/(?:^|; *)sw=([a-f0-9]{64})/)?.[1] ||
@@ -43,6 +58,7 @@ export async function user(req: any) {
     )
   ).rows[0];
   if (!a) throw new UnauthorizedException("Sign in to continue.");
+  enforceChannel(req, a.kind);
   return a;
 }
 @Controller()
@@ -129,7 +145,8 @@ class Identity {
       return { invite };
     });
   }
-  @Post("staff/activate") async activate(@Body() b: any) {
+  @Post("staff/activate") async activate(@Body() b: any, @Req() req: any) {
+    enforceChannel(req, "staff");
     const email = field(b.email, 254).toLowerCase(),
       name = field(b.name);
     if (
@@ -201,7 +218,8 @@ class Identity {
     });
   }
 
-  @Post("owner/setup") async setup(@Body() b: any) {
+  @Post("owner/setup") async setup(@Body() b: any, @Req() req: any) {
+    enforceChannel(req, "staff");
     const key = digest(field(b.invite, 100, 30));
     return tx(async (c) => {
       const invite = (
@@ -290,7 +308,8 @@ class Identity {
     });
   }
 
-  @Post("register") async register(@Body() b: any) {
+  @Post("register") async register(@Body() b: any, @Req() req: any) {
+    enforceChannel(req, b.kind);
     const email = field(b.email, 254).toLowerCase(),
       kind = field(b.kind);
     if (
@@ -358,8 +377,13 @@ class Identity {
         : "",
       salt,
     );
-    if (!a || !timingSafeEqual(key, Buffer.from(hash, "hex")))
+    if (
+      !a ||
+      hash.length !== key.length * 2 ||
+      !timingSafeEqual(key, Buffer.from(hash, "hex"))
+    )
       throw new UnauthorizedException("Incorrect email or password.");
+    enforceChannel(req, a.kind);
     if (a.disabled)
       throw new UnauthorizedException(
         "This account is inactive. For staff accounts, contact your employer. For independent accounts, contact the platform reviewer.",

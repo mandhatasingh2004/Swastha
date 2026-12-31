@@ -29,6 +29,12 @@ npm run reviewer -- reviewer@example.invalid
 6. Doctor → Appointments → Confirmed → Open patient. Search by name or patient ID. Review history, write the note and prescription and select tests. Review and finish writes the note, optional signed attachment and orders in one transaction. The patient can open the resulting documents in My records.
 7. Emergency opens a confirmation for the phone dialler. It does not request transport.
 
+## Swastha Care for patients
+
+The Flutter app uses patient registration only. Sign-in resolves the server identity before opening the home screen. A non-patient session returned by an older server is revoked. Care search includes approximate location sorting on device. Patients request dates and the assigned practice chooses the time. Record export uses the system file picker. Exported files are outside the application and must be stored safely. Conversations and bookmarks require the communication endpoints from migration 010. Payment links and maps launch in an external app.
+
+Android v2 uses in.swastha.patient, a separate installation from the original multi-role test build. The test signing configuration is for evaluation only. Use a controlled upload key and configure store signing for production. Do not include signing material in source control.
+
 ## Rebuild the client
 Flutter 3.50.4 with Dart 3.14.4 was used. From client/ run
 
@@ -36,23 +42,23 @@ Flutter 3.50.4 with Dart 3.14.4 was used. From client/ run
 flutter pub get
 flutter analyze
 flutter test
-flutter build web --no-web-resources-cdn --no-wasm-dry-run
+flutter build apk --release --target-platform android-arm64 --dart-define=API_URL=https://your-host.example
 ```
 
 Mobile builds require the platform toolchain. Point the app at a reachable HTTPS API origin without a trailing slash or /api suffix using `flutter run --dart-define=API_URL=https://your-host.example`. No signing or store provisioning is included. iOS needs macOS/Xcode. Browser requests use same-origin cookies. Mobile sessions reside in memory until restart or logout.
 
 ## External PostgreSQL
-Apply api/migrations/001.sql through 003.sql and then 005.sql through 008.sql in order to an empty database once with a migration owner. Supply DATABASE_URL and WEB_ORIGIN to the API and run npm run build followed by npm start in api/. Default binding is loopback on port 3000. Use TLS. LOCAL_HTTP=1 is for the local runner only. Use separate runtime database privileges and restrict administrative access before deployment. Review PROGRESS.md before any pilot.
+Apply api/migrations/001.sql through 003.sql and then 005.sql through 010.sql in order to an empty database once with a migration owner. Supply DATABASE_URL and WEB_ORIGIN to the API and run npm run build followed by npm start in api/. Default binding is loopback on port 3000. Use TLS. LOCAL_HTTP=1 is for the local runner only. Use separate runtime database privileges and restrict administrative access before deployment. Review PROGRESS.md before any pilot.
 
 ## Hosted evaluation build
-The root Dockerfile serves the checked-in Flutter Web release and the NestJS API on one origin. Refresh the tracked client/build/web after editing Flutter. On Railway attach a dedicated empty PostgreSQL database using DATABASE_URL, generate an HTTPS domain and set WEB_ORIGIN to its origin without a trailing slash if RAILWAY_PUBLIC_DOMAIN is unavailable. Keep LOCAL_HTTP unset. Startup initializes the schema once under an advisory lock. GET /api/ready checks database connectivity. Do not connect the local database. Use only synthetic test data. No hosted deployment is implied by this configuration.
+The root Dockerfile serves the responsive portal and the NestJS API on one origin. The historical Flutter web bundle is excluded from the server. On Railway attach a dedicated empty PostgreSQL database using DATABASE_URL, generate an HTTPS domain and set WEB_ORIGIN to its origin without a trailing slash if RAILWAY_PUBLIC_DOMAIN is unavailable. Keep LOCAL_HTTP unset. Startup initializes the schema once under an advisory lock. GET /api/ready checks database connectivity. Do not connect the local database. Use only synthetic test data. No hosted deployment is implied by this configuration.
 
 ## Web portal update
-The root portal includes a scroll-driven perspective sequence, a role-scoped directory and orders. The legacy /flutter.html route redirects to the portal until a new Flutter build is available. Local and hosted startup apply database migrations. Use synthetic data until the clinical and operational controls are independently validated.
+The root portal includes a scroll-driven perspective sequence, a role-scoped directory and orders. The legacy /flutter.html route redirects to the portal. Local and hosted startup apply database migrations. Use synthetic data until the clinical and operational controls are independently validated.
 
 ## Account review and patient files
 
-Use the root web portal. The older Flutter client does not include the new review and records screens. Independent registrations stay blocked until a platform reviewer checks identity and email ownership independently and verifies the relevant professional or facility registration. No email or SMS is sent. Previously active patients keep access.
+Patients can use the portal or the Swastha Care app. Professionals and administrators use the desktop portal. Independent registrations stay blocked until a platform reviewer checks identity and email ownership independently and verifies the relevant professional or facility registration. Registration review does not send an SMS or email. Previously active patients keep access.
 
 In a private, interactive Railway SSH session for the web service, run `cd /app/api` and `node admin.mjs owner@example.com` with an unused email you control. Enter the displayed setup key into an authenticator, then enter its current code. Save the one-time password output in a password manager. Do not record the terminal. Sign in at /#admin with the password and a fresh authenticator code. Older admin sessions are revoked. Protect database access and backups because authenticator seeds are stored in the identity table. There is no self-service recovery.
 

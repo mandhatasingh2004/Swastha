@@ -1,11 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <application
-        android:label="Swastha" android:allowBackup="false" android:usesCleartextTraffic="false"
+        android:label="Swastha Care" android:allowBackup="false" android:usesCleartextTraffic="false"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
-            android:name=".MainActivity"
+            android:name="in.swastha.swastha.MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
             android:taskAffinity=""

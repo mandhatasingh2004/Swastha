@@ -13,7 +13,6 @@ COPY --from=compile /app/api/dist ./dist
 COPY --from=compile /app/api/node_modules ./node_modules
 COPY api/package.json api/admin.mjs api/start-hosted.mjs ./
 COPY api/migrations ./migrations
-COPY client/build/web /app/client/build/web
 COPY portal /app/portal
 USER node
 EXPOSE 3000

@@ -6,8 +6,10 @@
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>Sort nearby providers by approximate distance on your device.</string>
 	<key>CFBundleDisplayName</key>
-	<string>Swastha</string>
+	<string>Swastha Care</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

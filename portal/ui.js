@@ -14,6 +14,9 @@ const date = (x) =>
     dateStyle: "medium",
     timeStyle: "short",
   });
+const mobilePatient =
+  navigator.userAgentData?.mobile ||
+  /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 const roles = {
   patient: ["Patient", "Book care and manage records"],
   doctor: ["Doctor", "Independent, hospital or clinic"],
@@ -323,7 +326,7 @@ ${input("email", "Email", "email", 'autocomplete="username" maxlength="254"')}${
 ${reg ? "<small>Use at least 12 characters.</small>" + input("repeat", "Confirm password", "password", 'autocomplete="new-password"') + '<label><input type="checkbox" required> I agree to the <a target="_blank" class="textbtn" href="#terms">terms</a> and have read the <a target="_blank" class="textbtn" href="#privacy">privacy notice</a>.</label>' : ""}
 ${err}<button class="action">${reg ? "Create account" : "Sign in"} ↗</button></form>`
   }
-<br>${admin ? "" : reg ? link("login", "Already registered? Sign in", "textbtn") : link("register", "New here? Create account", "textbtn") + "<br>" + link("staff-join", "Activate staff invitation", "textbtn")}</div></div>`;
+<br>${admin ? "" : reg ? link("login", "Already registered? Sign in", "textbtn") : link("register", "New here? Create account", "textbtn") + "<br>" + (mobilePatient ? "" : link("staff-join", "Activate staff invitation", "textbtn"))}</div></div>`;
   if (!pick)
     $("#auth").onsubmit = (e) =>
       submitForm(e, async (b) => {
@@ -3030,6 +3033,19 @@ async function render(keep = false) {
       return;
     }
 
+    if (
+      mobilePatient &&
+      (["admin", "staff-join", "owner-setup"].includes(page) ||
+        (page === "register" && kind && kind !== "patient"))
+    ) {
+      work.innerHTML = panel(
+        "Desktop sign-in required",
+        "Open Swastha on a computer to access a provider, staff or administrator account.",
+        link("login", "Patient sign in", "primary"),
+      );
+      return;
+    }
+    if (mobilePatient && page === "register") kind = "patient";
     if (page === "staff-join") return activation();
     if (page === "owner-setup") return ownerSetup();
     if (["login", "register", "admin"].includes(page)) {

@@ -1,1394 +1,1091 @@
+import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
+part 'care.dart';
+part 'activity.dart';
 
-import 'package:flutter/services.dart' show MethodChannel;
-import 'package:flutter/foundation.dart'
-    show kIsWeb, defaultTargetPlatform, TargetPlatform;
-
-Future<bool> openLink(Uri uri) async {
-  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-    return await const MethodChannel('swastha/external')
-            .invokeMethod<bool>('open', uri.toString()) ??
-        false;
-  }
-  return launchUrl(uri, mode: LaunchMode.externalApplication);
+const ink = Color(0xff102521),
+    pine = Color(0xff104a3c),
+    soft = Color(0xff62716b),
+    paper = Color(0xfff5f7f3),
+    mint = Color(0xffdff2e6),
+    lime = Color(0xffc0fc3c),
+    white = Colors.white,
+    red = Color(0xffaa3735);
+const device = MethodChannel('swastha/device');
+const months = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+const categories = {
+  'hospital': 'Hospitals',
+  'clinic': 'Clinics',
+  'doctor': 'Doctors',
+};
+const specialties = [
+  'General',
+  'Skin',
+  'Heart',
+  'Dental',
+  'Ortho',
+  'Child',
+  'Neuro',
+  'Eye',
+  'Women',
+];
+const terms = [
+  'general|physician|family',
+  'dermat|skin',
+  'cardio|heart',
+  'dent|oral',
+  'ortho|joint',
+  'pediat|paediat|child',
+  'neuro',
+  'ophthal|eye',
+  'gyn|obstet',
+];
+String fmt(dynamic raw, {bool time = true}) {
+  final d = DateTime.tryParse('$raw');
+  if (d == null) return '';
+  final t = time ? d.toUtc().add(const Duration(minutes: 330)) : d;
+  return '${t.day} ${months[t.month - 1]} ${t.year}${time ? '  ·  ${(t.hour + 11) % 12 + 1}:${t.minute.toString().padLeft(2, "0")} ${t.hour < 12 ? "AM" : "PM"} IST' : ''}';
 }
 
-const ink = Color(0xff102f43),
-    teal = Color(0xff007568),
-    muted = Color(0xff546d79);
-const gap = SizedBox(height: 18);
-Text label(String s, [double size = 15, Color color = ink]) => Text(
-  s,
+String join(List a) =>
+    a.where((x) => x != null && '$x'.trim().isNotEmpty).join(' · ');
+String initial(String name) =>
+    name.trim().isEmpty ? 'S' : name.trim().characters.first.toUpperCase();
+Text tx(
+  String text, [
+  double size = 15,
+  Color color = ink,
+  FontWeight weight = FontWeight.w700,
+  int? lines,
+]) => Text(
+  text,
+  maxLines: lines,
+  overflow: lines == null ? null : TextOverflow.ellipsis,
   style: TextStyle(
-    fontWeight: FontWeight.w700,
     fontSize: size,
     color: color,
-    letterSpacing: -size * .025,
-    height: 1.19,
+    fontWeight: weight,
+    height: 1.26,
+    letterSpacing: size > 24 ? -1.15 : -.25,
   ),
 );
-void main() => runApp(Swastha());
-
-class Swastha extends StatelessWidget {
-  final Api api;
-  Swastha({super.key, Api? service}) : api = service ?? Api();
-  @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'Swastha',
-    debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: teal,
-        primary: teal,
-        surface: Colors.white,
-        onSurface: ink,
-      ),
-      scaffoldBackgroundColor: Colors.white,
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          minimumSize: const Size(64, 46),
-          padding: const EdgeInsets.symmetric(horizontal: 21),
-        ),
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: const Color(0xfff3f7f8),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide.none,
-        ),
-      ),
+Widget sub(String s) => tx(s, 14, soft, FontWeight.w500);
+Widget gap([double n = 16]) => SizedBox(height: n, width: n);
+Widget box(
+  Widget child, {
+  Color color = white,
+  double radius = 23,
+  double pad = 18,
+  VoidCallback? tap,
+}) => Material(
+  color: color,
+  clipBehavior: Clip.antiAlias,
+  borderRadius: BorderRadius.circular(radius),
+  child: InkWell(
+    onTap: tap,
+    child: Padding(padding: EdgeInsets.all(pad), child: child),
+  ),
+);
+Widget stack(List<Widget> children) => Column(
+  crossAxisAlignment: CrossAxisAlignment.start,
+  mainAxisSize: MainAxisSize.min,
+  children: children,
+);
+Widget chip(String label, {Color color = mint}) =>
+    box(tx(label, 12, pine), color: color, pad: 9, radius: 14);
+Widget action(
+  String label,
+  VoidCallback? onTap, {
+  IconData? icon,
+  Color color = lime,
+  Color text = ink,
+}) => SizedBox(
+  width: double.infinity,
+  child: FilledButton(
+    onPressed: onTap,
+    style: FilledButton.styleFrom(
+      backgroundColor: color,
+      foregroundColor: text,
+      minimumSize: const Size(0, 54),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17)),
     ),
-    home: Home(api: api),
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Flexible(child: tx(label, 16, text)),
+        if (icon != null) ...[gap(10), Icon(icon, size: 20)],
+      ],
+    ),
+  ),
+);
+Widget circle(
+  IconData icon,
+  String label,
+  VoidCallback tap, {
+  Color bg = white,
+  Color fg = ink,
+}) => IconButton.filled(
+  tooltip: label,
+  onPressed: tap,
+  style: IconButton.styleFrom(
+    backgroundColor: bg,
+    foregroundColor: fg,
+    minimumSize: const Size(46, 46),
+  ),
+  icon: Icon(icon, size: 23),
+);
+Widget rowItem(
+  IconData icon,
+  String label,
+  String desc,
+  VoidCallback tap, {
+  Color color = mint,
+}) => box(
+  Row(
+    children: [
+      CircleAvatar(
+        backgroundColor: color,
+        foregroundColor: pine,
+        radius: 23,
+        child: Icon(icon),
+      ),
+      gap(13),
+      Expanded(
+        child: stack([
+          tx(label, 16),
+          if (desc.isNotEmpty) ...[gap(4), sub(desc)],
+        ]),
+      ),
+      gap(6),
+      const Icon(Icons.chevron_right_rounded, color: soft),
+    ],
+  ),
+  tap: tap,
+  pad: 15,
+);
+Widget section(String text, [Widget? end]) => Padding(
+  padding: const EdgeInsets.only(top: 23, bottom: 13),
+  child: Row(
+    children: [
+      Expanded(child: tx(text, 21)),
+      ?end,
+    ],
+  ),
+);
+Widget empty(IconData icon, String title, String detail) => box(
+  Row(
+    children: [
+      Icon(icon, size: 34, color: pine),
+      gap(),
+      Expanded(child: stack([tx(title, 16), gap(5), sub(detail)])),
+    ],
+  ),
+);
+String message(Object e) => e is PlatformException
+    ? e.message ?? 'Device action failed'
+    : e is String || e is MissingEndpoint
+    ? e.toString()
+    : 'Please refresh and try again.';
+void toast(BuildContext c, String s) {
+  if (c.mounted) {
+    ScaffoldMessenger.of(c)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(s), behavior: SnackBarBehavior.floating),
+      );
+  }
+}
+
+Future<void> open(BuildContext context, String uri) async {
+  try {
+    final ok = defaultTargetPlatform == TargetPlatform.android
+        ? await device.invokeMethod<bool>('open', uri)
+        : await launchUrl(Uri.parse(uri), mode: LaunchMode.externalApplication);
+    if (ok != true) throw 'No compatible app found.';
+  } catch (e) {
+    if (context.mounted) toast(context, message(e));
+  }
+}
+
+Future<T?> push<T>(BuildContext c, Widget screen) =>
+    Navigator.push<T>(c, MaterialPageRoute(builder: (_) => screen));
+Future<bool> confirm(
+  BuildContext c,
+  String title,
+  String detail,
+  String yes,
+) async =>
+    await showDialog<bool>(
+      context: c,
+      builder: (d) => AlertDialog(
+        title: tx(title, 22),
+        content: Text(detail),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(d),
+            child: const Text('Back'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(d, true),
+            child: Text(yes),
+          ),
+        ],
+      ),
+    ) ??
+    false;
+Future<String?> prompt(BuildContext c, String label, {int max = 100}) async {
+  String value = '';
+  return showDialog<String>(
+    context: c,
+    builder: (d) => AlertDialog(
+      title: tx(label, 20),
+      content: TextField(
+        autofocus: true,
+        maxLines: 3,
+        minLines: 1,
+        maxLength: max,
+        onChanged: (s) => value = s.trim(),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(d),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            if (value.isNotEmpty) Navigator.pop(d, value);
+          },
+          child: const Text('Continue'),
+        ),
+      ],
+    ),
   );
 }
 
-class Home extends StatefulWidget {
-  final Api api;
-  const Home({super.key, required this.api});
-  @override
-  State<Home> createState() => _HomeState();
+Widget feed(List<Widget> items, {Future<void> Function()? refresh}) {
+  final list = ListView(
+    padding: const EdgeInsets.fromLTRB(19, 10, 19, 32),
+    physics: const AlwaysScrollableScrollPhysics(),
+    children: items,
+  );
+  return refresh == null
+      ? list
+      : RefreshIndicator(onRefresh: refresh, child: list);
 }
 
-class _HomeState extends State<Home> {
-  Data? me;
-  String careType = '';
-  List requests = [], alerts = [], threads = [];
-  bool get desk =>
-      role == 'coordinator' ||
-      role == 'reception' ||
-      role == 'clinic' ||
-      (role == 'doctor' && me?['parent'] == null);
-  List facilities = [], slots = [], team = [], visits = [], reviews = [];
-  String page = 'Discover', error = '', query = '', city = '';
-  bool busy = false;
-  final search = TextEditingController(), location = TextEditingController();
-  String get role => me?['kind'] ?? '';
-  bool get provider => ['doctor', 'hospital', 'clinic'].contains(role);
-  bool get reviewer => ['admin', 'hospital', 'clinic'].contains(role);
-  bool get approved => me?['verified'] == true;
+Widget page(String title, Widget body, {List<Widget>? actions}) => Scaffold(
+  appBar: AppBar(title: tx(title, 20), actions: actions),
+  body: SafeArea(child: body),
+);
+
+void main() => runApp(Swastha());
+
+class Swastha extends StatefulWidget {
+  final Api api;
+  Swastha({super.key, Api? service}) : api = service ?? Api();
+  @override
+  State<Swastha> createState() => _Root();
+}
+
+class _Root extends State<Swastha> {
+  Data? user;
+  final nav = GlobalKey<NavigatorState>();
+  void reset() {
+    if (!mounted) return;
+    nav.currentState?.popUntil((r) => r.isFirst);
+    setState(() => user = null);
+  }
+
   @override
   void initState() {
     super.initState();
-    refresh();
+    widget.api.expired = reset;
   }
 
   @override
+  Widget build(BuildContext context) => MaterialApp(
+    navigatorKey: nav,
+    debugShowCheckedModeBanner: false,
+    title: 'Swastha Care',
+    theme: ThemeData(
+      useMaterial3: true,
+      fontFamily: 'Manrope',
+      scaffoldBackgroundColor: paper,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: pine,
+        primary: pine,
+        surface: paper,
+      ),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: paper,
+        scrolledUnderElevation: 0,
+        centerTitle: false,
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: white,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 17,
+          vertical: 17,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(17),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(17),
+          borderSide: const BorderSide(color: pine, width: 1.5),
+        ),
+      ),
+    ),
+    home: user == null
+        ? Welcome(widget.api, (u) => setState(() => user = u))
+        : Patient(widget.api, user!, reset),
+  );
+}
+
+class Welcome extends StatefulWidget {
+  final Api api;
+  final ValueChanged<Data> done;
+  const Welcome(this.api, this.done, {super.key});
+  @override
+  State<Welcome> createState() => _Welcome();
+}
+
+class _Welcome extends State<Welcome> {
+  bool busy = false, create = false, show = false, agree = false;
+  String error = '';
+  final name = TextEditingController(),
+      email = TextEditingController(),
+      password = TextEditingController();
+  @override
   void dispose() {
-    search.dispose();
-    location.dispose();
+    name.dispose();
+    email.dispose();
+    password.dispose();
     super.dispose();
   }
 
-  void banner(String message) {
-    if (mounted) {
-      ScaffoldMessenger.of(context)
-        ..clearSnackBars()
-        ..showSnackBar(SnackBar(content: Text(message)));
-    }
-  }
-
-  Future<void> run(Future<void> Function() fn) async {
+  Future<void> submit() async {
     if (busy) return;
+    FocusScope.of(context).unfocus();
     setState(() {
       busy = true;
       error = '';
     });
     try {
-      await fn();
+      final e = email.text.trim(), p = password.text;
+      if (!e.contains('@') || p.isEmpty) throw 'Enter your email and password.';
+      if (create) {
+        if (name.text.trim().isEmpty || p.length < 12 || !agree) throw 'Enter your name, use 12+ characters for the password and accept the terms.';
+        await widget.api.call('register', {
+          'name': name.text.trim(),
+          'email': e,
+          'password': p,
+          'kind': 'patient',
+          'accept': true,
+        });
+        if (!mounted) return;
+        password.clear();
+        create = false;
+        show = false;
+        error = 'Submitted for identity review. Sign in once approved.';
+      } else {
+        final user = await widget.api.signIn(e, p);
+        if (mounted) widget.done(user);
+      }
     } catch (e) {
-      error = e is String
-          ? e
-          : 'Could not reach Swastha. Check your connection and retry.';
-      banner(error);
+      error = message(e);
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
 
-  List orders = [], totals = [];
-  bool get handlesOrders =>
-      ['patient', 'doctor', 'lab', 'pharmacy'].contains(role);
-  bool get financeAccess =>
-      approved &&
-      !['patient', 'nurse', 'reception', 'coordinator'].contains(role) &&
-      !(role == 'doctor' && me?['parent'] != null);
-
-  Future<void> openPortal(String route) async {
-    const site = String.fromEnvironment(
-      'API_URL',
-      defaultValue: 'https://swastha.up.railway.app',
-    );
-    if (!await openLink(Uri.parse('$site/#$route')))
-      banner('Could not open browser');
-  }
-
-  Future<void> serviceGuide() async {
-    final text = await ask('Service name only · no medical details');
-    if (text == null || text.trim().isEmpty) return;
-    await run(() async {
-      final choices = await widget.api.call('guide', {'query': text}) as List;
-      if (!mounted) return;
-      if (choices.isEmpty) {
-        banner('Try appointments, orders or reports.');
-        return;
-      }
-      final choice = choices.first;
-      final dest = <String, String>{
-        'inbox': 'Inbox',
-        'messages': 'Messages',
-        'book': 'Find care',
-        'find': 'Find care',
-        'visits': 'Visits',
-        'orders': 'Orders',
-        'practice': 'Practice',
-        'review': 'Review',
-        'finance': 'Finance',
-      }[choice['page']];
-      if (await confirm('Service finder', 'Open ${choice["label"]}?')) {
-        if (dest != null) {
-          go(dest);
-        } else {
-          await openPortal(choice['page']);
-        }
-      }
-    });
-  }
-
-  List<Widget> orderQueue() => [
-    label('Tests and medicines', 26),
-    gap,
-    if (orders.isEmpty) const Text('No assigned requests yet.'),
-    for (final q in orders)
-      panel(
-        '${q["kind"]} · ${q["state"]}',
-        [
-          q['patient'],
-          q['patient_code'],
-          q['details'],
-          q['destination'],
-          if (q['scheduled'] != null) date(q['scheduled']),
-          q['result'],
-          if (q['paid_at'] != null) 'Paid ₹${q["amount"]}',
-        ].whereType<String>().join('\n'),
-        [
-          if (role == 'patient' && ['issued', 'declined'].contains(q['state']))
-            for (final f in facilities.where((f) => f['kind'] == q['kind']))
-              btn('Send to ${f["name"]}', () async {
-                if (await confirm(
-                  'Share request?',
-                  'Send your name, instructions and any prescription PDF to ${f["name"]}?',
-                )) {
-                  await change('order', {
-                    'action': 'send',
-                    'id': q['id'],
-                    'provider': f['id'],
-                  });
-                }
-              }),
-          if (role == q['kind'] && q['state'] == 'requested') ...[
-            btn('Accept', () async {
-              String? scheduled;
-              if (role == 'lab') {
-                final now = DateTime.now();
-                final day = await showDatePicker(
-                  context: context,
-                  firstDate: now,
-                  lastDate: now.add(const Duration(days: 365)),
-                );
-                if (day == null || !mounted) return;
-                final time = await showTimePicker(
-                  context: context,
-                  initialTime: const TimeOfDay(hour: 10, minute: 0),
-                  helpText: 'Choose :00 or :30',
-                );
-                if (time == null) return;
-                scheduled = DateTime(
-                  day.year,
-                  day.month,
-                  day.day,
-                  time.hour,
-                  time.minute,
-                ).toUtc().toIso8601String();
-              }
-              await change('order', {
-                'id': q['id'],
-                'action': 'accepted',
-                'scheduled': scheduled,
-              });
-            }),
-            btn(
-              'Decline',
-              () => change('order', {'id': q['id'], 'action': 'declined'}),
-            ),
-          ],
-          if (role == q['kind'] && q['state'] == 'accepted')
-            btn('Complete', () async {
-              final result = await ask('Result or fulfilment note');
-              if (result != null) {
-                await change('order', {
-                  'id': q['id'],
-                  'action': 'complete',
-                  'result': result,
-                });
-              }
-            }),
-          if (role == q['kind'] &&
-              q['state'] == 'complete' &&
-              q['paid_at'] == null)
-            btn('Record payment', () async {
-              final amount = await ask(
-                'Amount received in rupees',
-                number: true,
-              );
-              if (amount != null) {
-                await change('order', {
-                  'id': q['id'],
-                  'action': 'receipt',
-                  'amount': int.tryParse(amount),
-                });
-              }
-            }),
-        ],
-      ),
-  ];
-
-  Future<void> load() async {
-    final call = widget.api.call;
-    threads = [];
-    alerts = [];
-    me = null;
-    team = [];
-    visits = [];
-    reviews = [];
-    me = await call('me');
-    facilities = [];
-    slots = [];
-    orders = [];
-    totals = [];
-    if (!approved) {
-      page = 'Discover';
-      return;
-    }
-    try {
-      alerts = (await call('inbox'))['alerts'];
-      if (role == 'patient' || role == 'doctor')
-        threads = await call('threads');
-    } catch (_) {
-      alerts = [
-        {'title': 'Inbox unavailable. Refresh to retry.'},
-      ];
-    }
-    if (provider || role == 'patient') {
-      final dir = await call('directory');
-      facilities = dir['facilities'];
-      slots = dir['slots'];
-    }
-    requests = [];
-    if (role == 'patient' || desk || role == 'doctor')
-      visits = await call('visits');
-    if (role == 'patient' || desk) requests = await call('requests');
-    if (provider) team = await call('team');
-    if (reviewer) reviews = await call('review');
-    if (handlesOrders) orders = await call('orders');
-    if (financeAccess) totals = (await call('finance'))['rows'];
-  }
-
-  Future<void> refresh() => run(load);
-  void go(String p) => setState(() => page = p);
-  Future<void> change(String path, Data data, [String? dest]) => run(() async {
-    await widget.api.call(path, data);
-    if (dest != null) page = dest;
-    await load();
-    banner('Saved');
-  });
-  Future<bool> confirm(String title, String text) async =>
-      await showDialog<bool>(
-        context: context,
-        builder: (c) => AlertDialog(
-          title: Text(title),
-          content: Text(text),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(c),
-              child: const Text('Back'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(c, true),
-              child: const Text('Confirm'),
-            ),
-          ],
-        ),
-      ) ??
-      false;
-  Future<void> info(String title, String content) => showDialog<void>(
-    context: context,
-    builder: (c) => AlertDialog(
-      title: Text(title),
-      content: SingleChildScrollView(child: SelectableText(content)),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(c),
-          child: const Text('Close'),
-        ),
-      ],
-    ),
-  );
-  Future<void> auth([bool join = false]) async {
-    final data = <String, dynamic>{'kind': 'patient'};
-    final key = GlobalKey<FormState>();
-    String message = '';
-    bool saving = false;
-    final ok = await showDialog<bool>(
-      barrierDismissible: false,
-      context: context,
-      builder: (c) => StatefulBuilder(
-        builder: (c, update) {
-          Widget field(String k, String name) => Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: TextFormField(
-              key: ValueKey(k),
-              decoration: InputDecoration(labelText: name),
-              obscureText: k == 'password',
-              autocorrect: false,
-              validator: (s) => k != 'code' && (s == null || s.trim().isEmpty)
-                  ? 'Required'
-                  : null,
-              onSaved: (s) => data[k] = s,
-            ),
-          );
-          return AlertDialog(
-            title: Text(join ? 'Create account' : 'Welcome back'),
-            content: SingleChildScrollView(
-              child: SizedBox(
-                width: 390,
-                child: Form(
-                  key: key,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (join) ...[
-                        DropdownButtonFormField<String>(
-                          isExpanded: true,
-                          initialValue: data['kind'],
-                          items:
-                              [
-                                    'patient',
-                                    'doctor',
-                                    'hospital',
-                                    'clinic',
-                                    'lab',
-                                    'pharmacy',
-                                  ]
-                                  .map(
-                                    (v) => DropdownMenuItem(
-                                      value: v,
-                                      child: Text(
-                                        v == 'doctor'
-                                            ? 'Doctor'
-                                            : v.toUpperCase(),
-                                      ),
-                                    ),
-                                  )
-                                  .toList(),
-                          onChanged: (v) => update(() => data['kind'] = v),
-                        ),
-                        gap,
-                        field(
-                          'name',
-                          ['hospital', 'clinic'].contains(data['kind'])
-                              ? 'Facility name'
-                              : 'Full name',
-                        ),
-                        if (data['kind'] != 'patient') ...[
-                          field('registration', 'Registration number'),
-                          if (data['kind'] == 'doctor')
-                            field('specialty', 'Specialty'),
-                          field('city', 'Practice city'),
-                          field('address', 'Public practice address'),
-                          const Text(
-                            'Your listing stays private until reviewed.',
-                          ),
-                          gap,
-                        ],
-                      ],
-                      field('email', 'Email'),
-                      field(
-                        'password',
-                        join ? 'Password · 12+ characters' : 'Password',
-                      ),
-                      if (!join)
-                        field('code', 'Admin authenticator code (admin only)'),
-                      if (message.isNotEmpty)
-                        Text(
-                          message,
-                          style: const TextStyle(color: Colors.red),
-                        ),
-                      if (saving) const LinearProgressIndicator(),
-                      TextButton(
-                        onPressed: saving
-                            ? null
-                            : () => update(() {
-                                join = !join;
-                                message = '';
-                              }),
-                        child: Text(
-                          join
-                              ? 'Already registered? Sign in'
-                              : 'New here? Create account',
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: saving ? null : () => Navigator.pop(c),
-                child: const Text('Close'),
-              ),
-              FilledButton(
-                onPressed: saving
-                    ? null
-                    : () async {
-                        if (!key.currentState!.validate()) return;
-                        key.currentState!.save();
-                        update(() => saving = true);
-                        try {
-                          if (join) {
-                            await widget.api.call('register', data);
-                            if (c.mounted) {
-                              update(() {
-                                join = false;
-                                saving = false;
-                                message = 'Submitted for identity review. Sign in after approval.';
-                              });
-                            }
-                            return;
-                          }
-                          await widget.api.call('login', {
-                            'email': data['email'],
-                            'password': data['password'],
-                            'code': data['code'],
-                          });
-                          if (c.mounted) Navigator.pop(c, true);
-                        } catch (e) {
-                          if (c.mounted) {
-                            update(() {
-                              message = e is String
-                                  ? e
-                                  : 'Connection failed. Please try signing in.';
-                              saving = false;
-                            });
-                          }
-                        }
-                      },
-                child: Text(join ? 'Register' : 'Sign in'),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-    if (ok == true && mounted) {
-      await refresh();
-      if (mounted && me != null) {
-        go(
-          role == 'accounts'
-              ? 'Finance'
-              : role == 'coordinator' || role == 'reception'
-              ? 'Visits'
-              : role == 'nurse'
-              ? 'Profile'
-              : role == 'admin'
-              ? 'Review'
-              : role == 'head'
-              ? 'Finance'
-              : role == 'lab' || role == 'pharmacy'
-              ? 'Orders'
-              : provider
-              ? 'Practice'
-              : 'Discover',
-        );
-      }
-    }
-  }
-
-  String date(dynamic value) {
-    final d = DateTime.parse(value).toLocal();
-    return '${d.day} ${"Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")[d.month - 1]} ${d.year} · ${d.hour.toString().padLeft(2, "0")}:${d.minute.toString().padLeft(2, "0")}';
-  }
-
-  Widget panel(
-    String title,
-    String detail,
-    List<Widget> actions, {
-    IconData icon = Icons.local_hospital_outlined,
-  }) => Container(
-    width: double.infinity,
-    margin: const EdgeInsets.only(bottom: 14),
-    padding: const EdgeInsets.all(20),
-    decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(20),
-      border: Border.all(color: const Color(0xffd8e4e6)),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Icon(icon, color: teal),
-            const SizedBox(width: 12),
-            Expanded(child: label(title, 19)),
-          ],
-        ),
-        const SizedBox(height: 9),
-        Text(detail, style: const TextStyle(color: muted, height: 1.6)),
-        if (actions.isNotEmpty) ...[
-          gap,
-          Wrap(spacing: 10, runSpacing: 10, children: actions),
-        ],
-      ],
-    ),
-  );
-  Widget btn(String title, VoidCallback fn) =>
-      FilledButton.tonal(onPressed: fn, child: Text(title));
-  void find(String s) {
-    if (!approved) {
-      auth();
-      return;
-    }
-    search.text = s;
-    setState(() {
-      query = s;
-      page = 'Find care';
-    });
-  }
-
-  Widget hero(bool wide) => Container(
-    height: wide ? 376 : 390,
-    clipBehavior: Clip.antiAlias,
-    decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(30),
-      color: const Color(0xffd6ebf5),
-    ),
-    child: Stack(
-      fit: StackFit.expand,
-      children: [
-        Image.asset(
-          'assets/care.webp',
-          fit: BoxFit.cover,
-          alignment: Alignment.centerRight,
-        ),
-        DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: wide ? Alignment.centerLeft : Alignment.bottomCenter,
-              end: wide ? Alignment.centerRight : Alignment.topCenter,
-              colors: const [
-                Color(0xffd3ebf7),
-                Color(0xf7d3ebf7),
-                Color(0x00d3ebf7),
-              ],
-              stops: [0, wide ? 0.38 : .35, wide ? 0.68 : .78],
-            ),
-          ),
-        ),
-        Positioned(
-          left: wide ? 44 : 22,
-          bottom: wide ? 46 : 24,
-          right: wide ? 340 : 16,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+  @override
+  Widget build(BuildContext c) => Scaffold(
+    backgroundColor: ink,
+    body: SafeArea(
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 550),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(22, 16, 22, 24),
             children: [
-              label('SWASTHA   /   PATIENT CARE', 12, teal),
-              gap,
-              label('Find care that\nfits your life.', wide ? 52 : 34),
-              gap,
-              if (wide) ...[
-                const Text(
-                  'Choose a doctor, check fees and book a visit.',
-                  style: TextStyle(fontSize: 16),
-                ),
-                gap,
-              ],
-              FilledButton.icon(
-                onPressed: () => find(''),
-                icon: const Icon(Icons.arrow_forward),
-                iconAlignment: IconAlignment.end,
-                label: const Text('Find a doctor'),
+              Row(
+                children: [
+                  const Mark(),
+                  gap(10),
+                  tx('Swastha', 24, white),
+                  const Spacer(),
+                  tx('PATIENT', 11, lime),
+                ],
               ),
-            ],
-          ),
-        ),
-      ],
-    ),
-  );
-  List<Widget> discover(bool wide) {
-    final items = [
-      'General medicine',
-      'Dermatology',
-      'Cardiology',
-      'Dentistry',
-      'Orthopaedics',
-      'Paediatrics',
-      'Neurology',
-      'Ophthalmology',
-      'Gynaecology',
-    ];
-    return [
-      hero(wide),
-      const SizedBox(height: 34),
-      label('Browse by specialty', 24),
-      gap,
-      LayoutBuilder(
-        builder: (c, b) => Wrap(
-          spacing: 10,
-          runSpacing: 12,
-          children: [
-            for (int i = 0; i < items.length; i++)
-              SizedBox(
-                width:
-                    (b.maxWidth + 10) /
-                        (b.maxWidth > 1040
-                            ? 9
-                            : b.maxWidth > 600
-                            ? 5
-                            : 3) -
-                    10,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(16),
-                  onTap: () => find(items[i]),
-                  child: Column(
+              gap(20),
+              if (!create) ...[
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(28),
+                  child: Stack(
                     children: [
-                      Image.asset('assets/$i.webp', height: 78),
-                      Text(
-                        items[i],
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 13,
+                      SizedBox(
+                        width: double.infinity,
+                        height: (MediaQuery.sizeOf(c).height * .30)
+                            .clamp(185, 300)
+                            .toDouble(),
+                        child: Image.asset(
+                          'assets/care.webp',
+                          fit: BoxFit.cover,
+                          alignment: const Alignment(.55, 0),
+                        ),
+                      ),
+                      const Positioned.fill(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [Colors.transparent, Color(0xe8002017)],
+                              stops: [.35, 1],
+                            ),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        bottom: 18,
+                        left: 20,
+                        child: tx(
+                          'Your care,\nin one place.',
+                          31,
+                          white,
+                          FontWeight.w800,
                         ),
                       ),
                     ],
                   ),
                 ),
-              ),
-          ],
-        ),
-      ),
-      const SizedBox(height: 36),
-      label('Care on your terms', 24),
-      gap,
-      panel(
-        'Your visits, in one place',
-        'Track booking requests and control when your treating doctor can access your consultation note.',
-        [
-          btn(
-            'My visits',
-            () =>
-                me == null ? auth() : go(role == 'admin' ? 'Review' : 'Visits'),
-          ),
-        ],
-        icon: Icons.event_available,
-      ),
-      if (me == null)
-        panel(
-          'Run a practice?',
-          'Register your hospital, clinic or independent practice for review.',
-          [btn('Register a provider', () => auth(true))],
-          icon: Icons.apartment,
-        ),
-    ];
-  }
-
-  List<Widget> results() {
-    final cards = <Widget>[];
-    for (final f in facilities) {
-      if (role == 'patient' && f['kind'] != careType) continue;
-      if (role == 'doctor' && !['clinic', 'hospital'].contains(f['kind']))
-        continue;
-      final times = List.of(f['doctors']);
-      if (!f['city'].toString().toLowerCase().contains(
-        city.trim().toLowerCase(),
-      )) {
-        continue;
-      }
-      bool match(String s) =>
-          s.toLowerCase().contains(query.trim().toLowerCase());
-      if (!match('${f["name"]} ${f["specialty"] ?? ""} ${f["kind"]}')) {
-        times.removeWhere((s) => !match('${s["name"]} ${s["specialty"]}'));
-        if (times.isEmpty) continue;
-      }
-      cards.add(
-        panel(
-          f['name'],
-          '${f["specialty"] ?? f["kind"]}  ·  ${f["address"]}, ${f["city"]}${f["beds"] == null ? "" : "\n${f['beds']} beds reported available · ${date(f['updated'])}"}${times.isEmpty ? "\nNo doctors listed" : ""}',
-          [
-            btn(
-              'Directions',
-              () => openLink(
-                Uri.https('www.google.com', '/maps/dir/', {
-                  'api': '1',
-                  'destination': '${f["address"]}, ${f["city"]}',
-                }),
-              ),
-            ),
-            if (role == 'patient')
-              for (final s in times)
-                if (s['fee'] == null)
-                  Text('${s["name"]} · Fee pending')
-                else
-                  btn('${s["name"]} · ${s["department"] ?? s["specialty"]} · ₹${s["fee"]} · Request date', () async {
-                    final now = DateTime.now().toUtc().add(
-                      const Duration(hours: 5, minutes: 30),
-                    );
-                    final day = await showDatePicker(
-                      context: context,
-                      firstDate: now,
-                      initialDate: now,
-                      lastDate: now.add(const Duration(days: 90)),
-                    );
-                    if (day == null || !mounted) return;
-                    final preferred = day.toIso8601String().substring(0, 10);
-                    if (await confirm(
-                      'Request a visit?',
-                      '${s["name"]} · $preferred · ₹${s["fee"]}. Your provider will assign the time.',
-                    )) {
-                      await change('book', {
-                        'doctor': s['id'],
-                        'facility': f['id'],
-                        'day': preferred,
-                      }, 'Visits');
-                    }
-                  }),
-            if (role == 'doctor' &&
-                approved &&
-                me?['parent'] == null &&
-                ['clinic', 'hospital'].contains(f['kind']) &&
-                !team.any((m) => m['id'] == f['id']))
-              btn(
-                'Apply to join',
-                () => change('manage', {'action': 'apply', 'id': f['id']}),
-              ),
-          ],
-        ),
-      );
-    }
-    return [
-      label('Find care', 30),
-      if (role == 'patient')
-        Wrap(
-          spacing: 8,
-          children: [
-            for (final k in ['hospital', 'clinic', 'doctor'])
-              ChoiceChip(
-                label: Text('${k[0].toUpperCase()}${k.substring(1)}s'),
-                selected: careType == k,
-                onSelected: (_) => setState(() => careType = k),
-              ),
-            btn(
-              'Nearby map search on web',
-              () => openPortal(careType.isEmpty ? 'find' : 'find/$careType'),
-            ),
-          ],
-        ),
-      gap,
-      TextField(
-        controller: search,
-        onChanged: (v) => setState(() => query = v),
-        decoration: const InputDecoration(
-          prefixIcon: Icon(Icons.search),
-          hintText: 'Doctor, hospital or specialty',
-        ),
-      ),
-      gap,
-      TextField(
-        controller: location,
-        onChanged: (v) => setState(() => city = v),
-        decoration: const InputDecoration(
-          prefixIcon: Icon(Icons.place_outlined),
-          hintText: 'City',
-        ),
-      ),
-      gap,
-      Text('${cards.length} practices · Request a date in India'),
-      gap,
-      ...cards,
-      if (cards.isEmpty && (role != 'patient' || careType.isNotEmpty))
-        panel(
-          'No matching practices',
-          'Try another city or specialty. Only approved providers appear here.',
-          [
-            btn('Clear filters', () {
-              location.clear();
-              city = '';
-              find('');
-            }),
-          ],
-        ),
-    ];
-  }
-
-  Future<String?> ask(String title, {bool number = false}) async {
-    String value = '';
-    return showDialog<String>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text(title),
-        content: TextField(
-          autofocus: true,
-          maxLines: number ? 1 : 5,
-          keyboardType: number ? TextInputType.number : TextInputType.multiline,
-          onChanged: (s) => value = s,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(c, value),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> publish(Data m) async {
-    final now = DateTime.now();
-    final day = await showDatePicker(
-      context: context,
-      firstDate: now,
-      lastDate: now.add(const Duration(days: 365)),
-    );
-    if (day == null || !mounted) return;
-    final tm = await showTimePicker(
-      context: context,
-      initialTime: const TimeOfDay(hour: 10, minute: 0),
-      helpText: 'Choose :00 or :30',
-    );
-    if (tm == null || !mounted) return;
-    final t = DateTime(
-      day.year,
-      day.month,
-      day.day,
-      tm.hour,
-      tm.minute,
-    ).toUtc();
-    if (t.minute % 30 != 0) {
-      banner('Use a half-hour boundary.');
-      return;
-    }
-    final fee = await ask('Consultation fee in ₹', number: true);
-    if (fee != null) {
-      await change('manage', {
-        'action': 'publish',
-        'id': m['id'],
-        'doctor': m['doctor'],
-        'fee': int.tryParse(fee),
-        'starts': t.toIso8601String(),
-      });
-    }
-  }
-
-  List<Widget> practice() => [
-    label('Practice management', 28),
-    gap,
-    if (role == 'hospital')
-      btn('Hospital overview on web', () => openPortal('overview')),
-    if (team.isEmpty)
-      const Text(
-        'No team members yet. Verified doctors can apply from Find care.',
-      ),
-    for (final m in team)
-      panel(
-        '${m["clinician"]} · ${m["specialty"]}',
-        '${m["name"]} · ${m["active"] ? "Active" : "Application pending"}',
-        [
-          if (!m['active'] && role != 'doctor')
-            btn(
-              'Approve membership',
-              () => change('manage', {
-                'id': m['id'],
-                'doctor': m['doctor'],
-                'action': 'accept',
-              }),
-            ),
-          if (m['active'] && m['id'] == me?['facility'])
-            btn('Set consultation fee', () async {
-              final amount = await ask(
-                'Consultation fee in rupees',
-                number: true,
-              );
-              if (amount != null)
-                await change('manage', {
-                  'action': 'price',
-                  'id': m['id'],
-                  'doctor': m['doctor'],
-                  'fee': int.tryParse(amount),
-                });
-            }),
-          if (role != 'hospital' && m['active'] && m['id'] == me?['facility'])
-            btn('Add availability', () => publish(m)),
-        ],
-      ),
-    gap,
-    label('Published availability', 21),
-    gap,
-    for (final s in slots.where((s) => s['facility'] == me?['facility']))
-      ListTile(
-        title: Text(s['name']),
-        subtitle: Text(date(s['starts'])),
-        trailing: Text('₹${s["fee"]}'),
-      ),
-  ];
-  List<Widget> appointments() => [
-    label('Visits', 30),
-    gap,
-    if (role == 'reception')
-      btn('Manage beds on web', () => openPortal('overview')),
-    for (final q in requests)
-      panel(
-        '${q["doctor"]} · ${q["patient"]}',
-        '${q["facility"]} · ${q["day"]} · ₹${q["fee"]} · ${q["state"]}',
-        [
-          if (q['state'] == 'pending' && desk)
-            btn(
-              'Assign time · ${q["suggested"] ?? "Choose time"} IST',
-              () async {
-                final t = await ask(
-                  'Time in IST (HH:mm, on the hour or half hour)',
-                );
-                if (t != null)
-                  await change('allocate', {
-                    'id': q['id'],
-                    'action': 'assigned',
-                    'time': t,
-                  });
-              },
-            ),
-          if (q['state'] == 'pending')
-            btn(desk ? 'Decline' : 'Cancel request', () async {
-              if (await confirm('Close request?', q['day']))
-                await change('allocate', {
-                  'id': q['id'],
-                  'action': desk ? 'declined' : 'cancelled',
-                });
-            }),
-        ],
-      ),
-    if (visits.isEmpty && requests.isEmpty)
-      panel('No visits yet', 'Requests and confirmations will appear here.', [
-        if (role == 'patient') btn('Find care', () => find('')),
-      ]),
-    for (final v in visits)
-      Builder(
-        builder: (c) {
-          final state = v['status'];
-          Future<void> act(String action) =>
-              change('visit', {'id': v['id'], 'action': action});
-          return panel(
-            '${v["patient"]} · ${v["doctor"]}',
-            '${v["facility"]} · ₹${v["fee"]}\n${date(v["starts"])} · ${state.toString().toUpperCase()}',
-            [
-              if (role == 'patient' &&
-                  ['requested', 'confirmed'].contains(state))
-                btn('Cancel visit', () async {
-                  if (await confirm(
-                    'Cancel this visit?',
-                    'The time will become available to other patients.',
-                  )) {
-                    await act('cancelled');
-                  }
-                }),
-              if (state == 'requested' &&
-                  (role != 'doctor' || v['ownPractice'] == true) &&
-                  desk) ...[
-                btn('Confirm visit', () => act('confirmed')),
-                btn('Decline', () => act('declined')),
+                gap(24),
               ],
-              if (role == 'doctor' && v['can_open'] == true)
-                btn(
-                  'Open patient on web',
-                  () => openPortal('consult/${v["id"]}'),
+              tx(create ? 'Create patient account' : 'Welcome back', 25, white),
+              gap(14),
+              if (create) ...[
+                TextField(
+                  controller: name,
+                  decoration: const InputDecoration(hintText: 'Full name'),
+                  textCapitalization: TextCapitalization.words,
                 ),
-              if (role == 'doctor' &&
-                  v['can_open'] == true &&
-                  (v['attendance'] == 'Checked in' ||
-                      !DateTime.parse(v['starts']).isAfter(DateTime.now())))
-                btn('Complete consultation', () async {
-                  final note = await ask('Visit note');
-                  if (note == null || note.trim().isEmpty || !mounted) return;
-                  final prescription = await ask(
-                    'Prescription · leave blank for none',
-                  );
-                  if (prescription == null || !mounted) return;
-                  final tests = await ask('Lab tests · leave blank for none');
-                  if (tests == null || !mounted) return;
-                  if (await confirm(
-                    'Finish and close access?',
-                    [v['patient'], note, prescription, tests].join('\n'),
-                  )) {
-                    await change('visit', {
-                      'action': 'completed',
-                      'id': v['id'],
-                      'note': note,
-                      'prescription': prescription.trim(),
-                      'tests': tests.trim(),
-                    });
-                  }
-                }),
-              if (state == 'completed' && role == 'patient')
-                btn(
-                  'Read note',
-                  () => run(() async {
-                    final r = await widget.api.call('visit', {
-                      'id': v['id'],
-                      'action': 'read',
-                    });
-                    if (mounted) await info('Visit note', r['note']);
-                  }),
+                gap(12),
+              ],
+              TextField(
+                controller: email,
+                keyboardType: TextInputType.emailAddress,
+                autocorrect: false,
+                decoration: const InputDecoration(
+                  hintText: 'Email address',
+                  prefixIcon: Icon(Icons.alternate_email_rounded),
                 ),
+              ),
+              gap(12),
+              TextField(
+                controller: password,
+                obscureText: !show,
+                enableSuggestions: false,
+                autocorrect: false,
+                onSubmitted: (_) => submit(),
+                decoration: InputDecoration(
+                  hintText: create ? 'Password · 12+ characters' : 'Password',
+                  prefixIcon: const Icon(Icons.lock_outline_rounded),
+                  suffixIcon: IconButton(
+                    tooltip: show ? 'Hide password' : 'Show password',
+                    onPressed: () => setState(() => show = !show),
+                    icon: Icon(
+                      show
+                          ? Icons.visibility_off_outlined
+                          : Icons.visibility_outlined,
+                    ),
+                  ),
+                ),
+              ),
+              if (create) ...[
+                gap(8),
+                Wrap(
+                  children: [
+                    for (final item in ['Terms', 'Privacy'])
+                      TextButton(
+                        onPressed: () =>
+                            open(c, '$origin/#${item.toLowerCase()}'),
+                        child: tx(item, 14, lime),
+                      ),
+                  ],
+                ),
+                Row(
+                  children: [
+                    Checkbox(
+                      side: const BorderSide(color: white),
+                      value: agree,
+                      activeColor: lime,
+                      checkColor: ink,
+                      onChanged: (v) => setState(() => agree = v!),
+                    ),
+                    Expanded(
+                      child: tx(
+                        'I accept the terms and have read the privacy notice.',
+                        13,
+                        white,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+              if (error != '') ...[
+                gap(12),
+                tx(
+                  error,
+                  14,
+                  error.startsWith('Submitted')
+                      ? lime
+                      : const Color(0xffffc2be),
+                ),
+              ],
+              gap(18),
+              action(
+                busy
+                    ? 'Please wait…'
+                    : create
+                    ? 'Register'
+                    : 'Sign in',
+                busy ? null : submit,
+                icon: Icons.arrow_forward_rounded,
+              ),
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => setState(() {
+                        create = !create;
+                        show = false;
+                        password.clear();
+                        error = '';
+                      }),
+                child: tx(
+                  create
+                      ? 'Already registered? Sign in'
+                      : 'New here? Create patient account',
+                  14,
+                  white,
+                ),
+              ),
             ],
-            icon: Icons.calendar_month,
-          );
-        },
+          ),
+        ),
       ),
+    ),
+  );
+}
+
+class Mark extends StatelessWidget {
+  const Mark({super.key});
+  @override
+  Widget build(BuildContext c) => Transform.rotate(
+    angle: -.21,
+    child: Stack(
+      alignment: Alignment.center,
+      children: [
+        for (final w in [true, false])
+          Container(
+            width: w ? 29 : 11,
+            height: w ? 11 : 29,
+            decoration: BoxDecoration(
+              color: lime,
+              borderRadius: BorderRadius.circular(3),
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
+class Patient extends StatefulWidget {
+  final Api api;
+  final Data me;
+  final VoidCallback reset;
+  const Patient(this.api, this.me, this.reset, {super.key});
+  @override
+  State<Patient> createState() => Hub();
+}
+
+class Hub extends State<Patient> {
+  Api get api => widget.api;
+  Data get me => widget.me;
+  int tab = 0;
+  final cache = <String, dynamic>{};
+  final failures = <String, String>{};
+  final pending = <String>{};
+  final unavailable = <String>{};
+  Data get profile => cache['profile'] ?? {};
+  List list(String key) => cache[key] ?? [];
+  List get providers => cache['directory']?['facilities'] ?? [];
+  List get next =>
+      list('visits')
+          .where(
+            (v) =>
+                v['status'] == 'confirmed' &&
+                v['attendance'] != 'Seen' &&
+                DateTime.parse(v['starts'])
+                    .add(const Duration(minutes: 30))
+                    .isAfter(DateTime.now()),
+          )
+          .toList()
+        ..sort((a, b) => a['starts'].compareTo(b['starts']));
+  List get requests =>
+      list('requests').where((r) => r['state'] == 'pending').toList();
+  String get name => profile['preferred'] ?? me['name'];
+  static const sources = [
+    ['profile', 'visits', 'requests', 'inbox'],
+    ['directory', 'saved'],
+    ['visits', 'requests'],
+    ['records'],
+    ['profile', 'orders'],
   ];
   @override
-  Widget build(BuildContext context) {
-    final wide = MediaQuery.sizeOf(context).width >= 880;
-    final nav = [
-      if (!approved || role == 'patient') 'Discover',
-      if (role == 'patient') 'Find care',
-      if (approved && (desk || role == 'doctor' || role == 'patient')) 'Visits',
-      if (approved) 'Profile',
-      if (approved) 'Inbox',
-      if (approved && (role == 'doctor' || role == 'patient')) 'Messages',
-      if (handlesOrders) 'Orders',
-      if (financeAccess) 'Finance',
-      if (provider) 'Practice',
-      if (reviewer) 'Review',
+  void initState() {
+    super.initState();
+    reload(sources.first);
+  }
+
+  Future<void> reload(Iterable<String> keys) async {
+    await Future.wait(
+      keys.map((k) async {
+        if (!pending.add(k)) return;
+        failures.remove(k);
+        try {
+          cache[k] = await api.call(k);
+          unavailable.remove(k);
+        } on MissingEndpoint {
+          unavailable.add(k);
+        } catch (e) {
+          failures[k] = message(e);
+        } finally {
+          pending.remove(k);
+          if (mounted) setState(() {});
+        }
+      }),
+    );
+  }
+
+  void go(int i) {
+    setState(() => tab = i);
+    reload(sources[i].where((k) => i != 0 || !cache.containsKey(k)));
+  }
+
+  Future<void> show(Widget w) async {
+    await push(context, w);
+    if (mounted) setState(() {});
+  }
+
+  void find([String kind = '', int? spec]) => show(Directory(this, kind, spec));
+  void orders([String kind = '']) => show(Orders(this, kind));
+  void inbox() => show(Notifications(this));
+  void assistant() => show(Guide(this));
+  void chat() => show(Conversations(this));
+  bool working = false;
+  Future<bool> run(Future<void> Function() fn) async {
+    if (working) return false;
+    setState(() => working = true);
+    try {
+      await fn();
+      return true;
+    } catch (e) {
+      if (mounted) toast(context, message(e));
+      return false;
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
+  }
+
+  Widget status(List<String> keys) {
+    final broken = keys.where(failures.containsKey);
+    if (broken.isNotEmpty) {
+      return rowItem(
+        Icons.refresh,
+        'Tap to retry',
+        failures[broken.first]!,
+        () => reload(keys),
+      );
+    }
+    if (keys.any(pending.contains)) {
+      return const LinearProgressIndicator(minHeight: 2);
+    }
+    return const SizedBox.shrink();
+  }
+
+  Widget photoCard(int i, double w) {
+    final key = categories.keys.elementAt(i);
+    return SizedBox(
+      width: w,
+      child: box(
+        stack([
+          AspectRatio(
+            aspectRatio: 1.12,
+            child: ClipRect(
+              child: Align(
+                alignment: Alignment(i - 1.0, 0),
+                widthFactor: 1 / 3,
+                child: OverflowBox(
+                  maxWidth: w * 3,
+                  minWidth: w * 3,
+                  alignment: Alignment(i - 1.0, 0),
+                  child: Image.asset(
+                    'assets/categories.webp',
+                    width: w * 3,
+                    fit: BoxFit.cover,
+                    cacheWidth: 1080,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 5),
+            child: Center(child: FittedBox(child: tx(categories[key]!, 14))),
+          ),
+        ]),
+        pad: 0,
+        radius: 19,
+        tap: () => find(key),
+      ),
+    );
+  }
+
+  Widget hero() {
+    final upcoming = next;
+    final v = upcoming.isNotEmpty ? upcoming.first : requests.firstOrNull;
+    final confirmed = upcoming.isNotEmpty;
+    return box(
+      Stack(
+        children: [
+          Positioned(
+            right: -35,
+            bottom: -34,
+            child: Transform.rotate(
+              angle: .1,
+              child: Image.asset('assets/still.webp', width: 175),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 93, 19),
+            child: stack([
+              Row(
+                children: [
+                  const Icon(
+                    Icons.calendar_month_rounded,
+                    size: 16,
+                    color: lime,
+                  ),
+                  gap(7),
+                  Flexible(
+                    child: tx(
+                      v == null
+                          ? 'YOUR NEXT VISIT'
+                          : confirmed
+                          ? 'CONFIRMED'
+                          : 'DATE REQUESTED',
+                      11,
+                      lime,
+                    ),
+                  ),
+                ],
+              ),
+              gap(13),
+              tx(
+                v == null ? 'Ready to find\nyour doctor?' : v['doctor'],
+                23,
+                white,
+                FontWeight.w800,
+                2,
+              ),
+              gap(5),
+              if (v != null)
+                tx(
+                  confirmed ? fmt(v['starts']) : fmt(v['day'], time: false),
+                  13,
+                  white,
+                ),
+              gap(10),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: tx(
+                      v == null ? 'Explore care' : 'See appointments',
+                      14,
+                      lime,
+                    ),
+                  ),
+                  gap(7),
+                  const Icon(
+                    Icons.arrow_forward_rounded,
+                    color: lime,
+                    size: 17,
+                  ),
+                ],
+              ),
+            ]),
+          ),
+        ],
+      ),
+      color: ink,
+      pad: 0,
+      radius: 26,
+      tap: () => v == null ? find() : go(2),
+    );
+  }
+
+  Widget home() {
+    final unread = (cache['inbox']?['alerts'] as List? ?? [])
+        .where((a) => !a['seen'] && !a['archived'])
+        .length;
+    return feed([
+      Row(
+        children: [
+          GestureDetector(
+            onTap: () => go(4),
+            child: CircleAvatar(
+              radius: 23,
+              backgroundColor: pine,
+              child: tx(initial(name), 20, lime),
+            ),
+          ),
+          gap(12),
+          Expanded(
+            child: stack([
+              tx(
+                'Hello, ${name.split(' ').first}',
+                22,
+                ink,
+                FontWeight.w800,
+                1,
+              ),
+              tx(
+                profile['city'] ?? 'Swastha Care',
+                13,
+                soft,
+                FontWeight.w600,
+                1,
+              ),
+            ]),
+          ),
+          Badge(
+            isLabelVisible: unread > 0,
+            label: Text('$unread'),
+            child: circle(Icons.notifications_none_rounded, 'Updates', inbox),
+          ),
+          gap(7),
+          circle(Icons.chat_bubble_outline_rounded, 'Messages', chat),
+        ],
+      ),
+      gap(22),
+      box(
+        Row(
+          children: [
+            const Icon(Icons.search_rounded, size: 25),
+            gap(10),
+            Expanded(
+              child: tx(
+                'Doctors, hospitals, specialities',
+                14,
+                soft,
+                FontWeight.w500,
+              ),
+            ),
+            const Icon(Icons.tune_rounded, size: 20),
+          ],
+        ),
+        pad: 16,
+        tap: () => find(),
+      ),
+      gap(17),
+      hero(),
+      section(
+        'Find care',
+        TextButton(onPressed: () => go(1), child: tx('See all', 14, pine)),
+      ),
+      LayoutBuilder(
+        builder: (_, b) => Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            for (int i = 0; i < 3; i++) photoCard(i, (b.maxWidth - 20) / 3),
+          ],
+        ),
+      ),
+      section('Explore by speciality'),
+      SizedBox(
+        height: 99,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          itemCount: 9,
+          separatorBuilder: (_, _) => gap(12),
+          itemBuilder: (_, i) => GestureDetector(
+            onTap: () => find('', i),
+            child: Column(
+              children: [
+                Container(
+                  width: 68,
+                  height: 68,
+                  padding: const EdgeInsets.all(3),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: const Color(0xff94bd75),
+                      width: 1.6,
+                    ),
+                  ),
+                  child: CircleAvatar(
+                    backgroundColor: white,
+                    child: ClipOval(
+                      child: Image.asset('assets/$i.webp', width: 56),
+                    ),
+                  ),
+                ),
+                gap(7),
+                tx(specialties[i], 12),
+              ],
+            ),
+          ),
+        ),
+      ),
+      section('Care services'),
+      for (final item in [
+        (
+          Icons.science_outlined,
+          'Lab tests',
+          'Book a recommended test',
+          () => orders('lab'),
+        ),
+        (
+          Icons.medication_outlined,
+          'Medicines',
+          'Order from a prescription',
+          () => orders('pharmacy'),
+        ),
+        (
+          Icons.auto_awesome_outlined,
+          'Care assistant',
+          'Get help finding a service',
+          assistant,
+        ),
+        (
+          Icons.emergency_outlined,
+          'Emergency',
+          'Open the 112 dialler',
+          () => open(context, 'tel:112'),
+        ),
+      ]) ...[rowItem(item.$1, item.$2, item.$3, item.$4), gap(9)],
+    ], refresh: () => reload(sources[0]));
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    final titles = ['Home', 'Explore', 'Visits', 'Records', 'Profile'];
+    final icons = [
+      Icons.home_rounded,
+      Icons.search_rounded,
+      Icons.calendar_month_rounded,
+      Icons.folder_open_rounded,
+      Icons.person_rounded,
     ];
     return Scaffold(
       body: SafeArea(
-        child: Stack(
-          children: [
-            AbsorbPointer(
-              absorbing: busy,
-              child: Align(
-                alignment: Alignment.topCenter,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1210),
-                  child: ListView(
-                    key: ValueKey(page),
-                    padding: EdgeInsets.symmetric(
-                      horizontal: wide ? 36 : 16,
-                      vertical: 16,
+        bottom: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: Column(
+              children: [
+                status(sources[tab]),
+                if (working) const LinearProgressIndicator(minHeight: 2),
+                Expanded(
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    child: KeyedSubtree(
+                      key: ValueKey(tab),
+                      child: switch (tab) {
+                        0 => home(),
+                        1 => Directory(this, '', null, embedded: true),
+                        2 => visitsView(this),
+                        3 => recordsView(this),
+                        _ => profileView(this),
+                      },
                     ),
-                    children: [
-                      Row(
-                        children: [
-                          const Icon(Icons.spa_rounded, color: teal, size: 30),
-                          const SizedBox(width: 5),
-                          label('Swastha', wide ? 25 : 20),
-                          const Spacer(),
-                          if (wide)
-                            for (final n in nav)
-                              TextButton(
-                                onPressed: () => go(n),
-                                child: label(n, 14, n == page ? teal : muted),
-                              ),
-                          if (wide) const Spacer(),
-                          IconButton(
-                            onPressed: refresh,
-                            tooltip: 'Refresh',
-                            icon: const Icon(Icons.refresh, size: 20),
-                          ),
-                          if (me == null) ...[
-                            if (wide)
-                              TextButton(
-                                onPressed: () => auth(true),
-                                child: const Text('Register'),
-                              ),
-                            FilledButton(
-                              onPressed: () => auth(),
-                              child: const Text('Sign in'),
-                            ),
-                          ] else
-                            IconButton(
-                              tooltip: 'Sign out',
-                              icon: const Icon(Icons.logout),
-                              onPressed: () => change('logout', {}, 'Discover'),
-                            ),
-                        ],
-                      ),
-                      if (!wide)
-                        Wrap(
-                          children: [
-                            for (final n in nav)
-                              TextButton(
-                                onPressed: () => go(n),
-                                child: label(n, 14, n == page ? teal : muted),
-                              ),
-                          ],
-                        ),
-                      if (me != null)
-                        Text(
-                          '${me!["name"]} · $role',
-                          style: const TextStyle(color: muted),
-                        ),
-                      gap,
-                      if (error.isNotEmpty)
-                        Text(error, style: const TextStyle(color: Colors.red)),
-                      if (provider && !approved)
-                        panel(
-                          'Review pending',
-                          'Your practice is private. Refresh after approval.',
-                          [],
-                        ),
-                      if (approved)
-                        Wrap(
-                          spacing: 8,
-                          children: [
-                            btn('Service finder', serviceGuide),
-                            if (role == 'patient')
-                              btn(
-                                'Emergency 112',
-                                () => openLink(Uri.parse('tel:112')),
-                              ),
-                            if (role == 'patient')
-                              btn(
-                                'Records on web',
-                                () => openPortal('records'),
-                              ),
-                            if (role == 'hospital' || role == 'clinic')
-                              btn(
-                                'Manage staff on web',
-                                () => openPortal('staff'),
-                              ),
-                            if (role == 'doctor' && me?['parent'] == null)
-                              btn('Join practice', () => go('Find care')),
-                          ],
-                        ),
-                      if (page == 'Inbox' && approved) ...[
-                        label('Notifications', 26),
-                        gap,
-                        if (alerts.isEmpty) const Text('No updates yet.'),
-                        for (final a in alerts)
-                          if (a['archived'] != true)
-                            panel(
-                              a['title'],
-                              a['created'] == null ? '' : date(a['created']),
-                              [
-                                if (a['id'] != null) ...[
-                                  btn(
-                                    a['seen'] == true
-                                        ? 'Mark unread'
-                                        : 'Mark read',
-                                    () => change('inbox', {
-                                      'id': a['id'],
-                                      'action': a['seen'] == true
-                                          ? 'unread'
-                                          : 'read',
-                                    }),
-                                  ),
-                                  btn(
-                                    'Archive',
-                                    () => change('inbox', {
-                                      'id': a['id'],
-                                      'action': 'archive',
-                                    }),
-                                  ),
-                                ],
-                              ],
-                            ),
-                        btn(
-                          'All notifications and settings',
-                          () => openPortal('inbox'),
-                        ),
-                      ] else if (page == 'Messages' && approved) ...[
-                        label('Appointment messages', 26),
-                        gap,
-                        if (threads.isEmpty)
-                          const Text(
-                            'Conversations are available during confirmed visits.',
-                          ),
-                        for (final t in threads)
-                          panel(
-                            t['partner'],
-                            "${date(t['starts'])} · ${t['unread']} unread",
-                            [
-                              btn(
-                                'View messages',
-                                () => openPortal("messages/${t['id']}"),
-                              ),
-                              btn('New message', () async {
-                                final body = await ask(
-                                  "Message to ${t['partner']}",
-                                );
-                                if (body != null &&
-                                    body.trim().isNotEmpty &&
-                                    await confirm('Send message?', body))
-                                  await change('thread', {
-                                    'id': t['id'],
-                                    'body': body.trim(),
-                                  });
-                              }),
-                            ],
-                          ),
-                      ] else if (page == 'Profile' && approved)
-                        panel(me?['name'] ?? '', me?['patient_code'] ?? role, [
-                          btn(
-                            'Edit profile on web',
-                            () => openPortal('profile'),
-                          ),
-                        ])
-                      else if (page == 'Orders' && handlesOrders)
-                        ...orderQueue()
-                      else if (page == 'Finance' && financeAccess) ...[
-                        for (final f in totals)
-                          panel(
-                            f['name'],
-                            'Gross ₹${f["gross"]} · Commission ₹${num.parse(f["commission"].toString()) / 100} · ${f["receipts"]} receipts',
-                            [],
-                          ),
-                      ] else if (page == 'Discover')
-                        ...discover(wide)
-                      else if (page == 'Find care')
-                        ...results()
-                      else if (page == 'Visits' && approved)
-                        ...appointments()
-                      else if (page == 'Practice' && provider && approved)
-                        ...practice()
-                      else if (page == 'Review' && reviewer) ...[
-                        label(
-                          role == 'admin'
-                              ? 'Registration review'
-                              : 'Staff review',
-                          28,
-                        ),
-                        gap,
-                        if (reviews.isEmpty)
-                          const Text('No pending registrations.'),
-                        for (final r in reviews)
-                          panel(
-                            r['name'],
-                            [
-                              r['email'],
-                              r['kind'],
-                              r['registration'],
-                              r['specialty'],
-                              r['address'],
-                              r['city'],
-                            ].whereType<String>().join(' · '),
-                            [
-                              btn('Approve account', () async {
-                                if (await confirm(
-                                  'Approve account?',
-                                  'Confirm you verified identity, email ownership, and the applicable licence and address.',
-                                )) {
-                                  await change('verify', {
-                                    'id': r['id'],
-                                    'decision': 'approve',
-                                    'checked': true,
-                                  });
-                                }
-                              }),
-                              btn('Decline', () async {
-                                if (await confirm(
-                                  'Decline this account?',
-                                  r['email'],
-                                )) {
-                                  await change('verify', {
-                                    'id': r['id'],
-                                    'decision': 'reject',
-                                    'checked': true,
-                                  });
-                                }
-                              }),
-                            ],
-                          ),
-                      ],
-                      gap,
-                      const Divider(),
-                      Wrap(
-                        children: [
-                          TextButton(
-                            onPressed: () => info(
-                              'Privacy · draft',
-                              'For evaluation with fictional data only. Account details, appointment activity, access logs are stored on this server. Approved practice addresses are public. Visit notes are limited to the patient and assigned doctor during a confirmed appointment. Contact the operator directly for removal. Retention and grievance procedures are pending review.',
-                            ),
-                            child: const Text('Privacy'),
-                          ),
-                          TextButton(
-                            onPressed: () => info(
-                              'Terms · draft',
-                              'For evaluation only. Use fictional information. Booking requests require practice confirmation. No payment is collected here. This service cannot dispatch an ambulance or provide medical advice.',
-                            ),
-                            child: const Text('Terms'),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 95),
-                    ],
                   ),
                 ),
-              ),
+              ],
             ),
-            if (busy) const LinearProgressIndicator(),
-            Positioned(
-              bottom: 14,
-              right: 18,
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xffa8273e),
-                ),
-                onPressed: () async {
-                  if (await confirm(
-                    'Emergency · India',
-                    'Open your dialler for 112? Swastha does not dispatch an ambulance.',
-                  )) {
-                    try {
-                      if (!await openLink(Uri.parse('tel:112'))) {
-                        banner('Dial 112 from your phone.');
-                      }
-                    } catch (_) {
-                      banner('Dial 112 from your phone.');
-                    }
-                  }
-                },
-                icon: const Icon(Icons.phone_in_talk_outlined, size: 18),
-                label: const Text('Emergency · 112'),
-              ),
+          ),
+        ),
+      ),
+      bottomNavigationBar: Material(
+        color: white,
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            child: Row(
+              children: [
+                for (int i = 0; i < 5; i++)
+                  Expanded(
+                    child: Semantics(
+                      selected: i == tab,
+                      button: true,
+                      child: InkWell(
+                        onTap: () => go(i),
+                        borderRadius: BorderRadius.circular(20),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            AnimatedContainer(
+                              duration: const Duration(milliseconds: 190),
+                              width: 54,
+                              height: 34,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(21),
+                                color: i == tab ? lime : Colors.transparent,
+                              ),
+                              child: Icon(
+                                icons[i],
+                                color: i == tab ? ink : soft,
+                                size: 25,
+                              ),
+                            ),
+                            gap(3),
+                            tx(titles[i], 11, i == tab ? ink : soft),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

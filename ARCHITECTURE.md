@@ -2,7 +2,7 @@
 
 ## Request path
 
-The primary client is the responsive web portal. NestJS serves the portal and the API from the same origin. The Flutter source uses the same API. The checked-in Flutter Web binary predates the staff update. Browser sessions use an HttpOnly cookie and native sessions use a bearer token in memory. The API looks up a digest, expiration, staff status and approved account on each request. Public registration creates a pending application. Review requires independent manual verification. Non-test platform administrators also need TOTP.
+The primary client is the responsive web portal. NestJS serves the portal and the API from the same origin. The Flutter app is for patients only. The portal supports all roles on desktop and patients on mobile. The old Flutter web bundle is no longer served. The API rejects provider and staff accounts on native and recognized mobile requests, including registration and staff activation. Browser client hints and user-agent detection can be spoofed. Account permissions, tenant scope and encounter status remain the security controls. Browser sessions use an HttpOnly cookie and native sessions use a bearer token in memory. The API looks up a digest, expiration, staff status and approved account on each request. Public registration creates a pending application. Review requires independent manual verification. Non-test platform administrators also need TOTP.
 
 ## Roles and boundaries
 

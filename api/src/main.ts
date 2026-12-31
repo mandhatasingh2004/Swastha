@@ -7,7 +7,6 @@ import "reflect-metadata";
 import { Module } from "@nestjs/common";
 import { NestFactory, APP_GUARD } from "@nestjs/core";
 import { ThrottlerModule, ThrottlerGuard } from "@nestjs/throttler";
-import { ServeStaticModule } from "@nestjs/serve-static";
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { resolve } from "node:path";
@@ -16,7 +15,6 @@ import { DirectoryModule } from "./directory.js";
 import { VisitsModule } from "./visits.js";
 @Module({
   imports: [
-    ServeStaticModule.forRoot({ rootPath: resolve("../client/build/web") }),
     ThrottlerModule.forRoot([
       { ttl: 60000, limit: process.env.NODE_ENV === "test" ? 120 : 20 },
     ]),
