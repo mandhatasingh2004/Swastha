@@ -17,6 +17,7 @@ const date = (x) =>
 const mobilePatient =
   navigator.userAgentData?.mobile ||
   /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+if (mobilePatient) $("#join").hidden = true;
 const roles = {
   patient: ["Patient", "Book care and manage records"],
   doctor: ["Doctor", "Independent, hospital or clinic"],
@@ -174,8 +175,10 @@ function header(page) {
   if (me?.kind === "patient")
     items.push(["records", "My records"], ["find", "Find care"]);
 
-  if (!me) items.push(["services", "Services"], ["join", "For providers"]);
-  else if (me.verified) {
+  if (!me) {
+    items.push(["services", "Services"]);
+    if (!mobilePatient) items.push(["join", "For providers"]);
+  } else if (me.verified) {
     items.push(["inbox", "Inbox"]);
     if (
       ["patient", "coordinator", "reception", "clinic", "doctor"].includes(
@@ -297,7 +300,7 @@ function auth(reg, kind, admin = false) {
     ["coordinator", "accounts", "head", "nurse", "reception"].includes(kind)
   )
     return go("staff-join");
-  work.innerHTML = `<div class="auth"><aside>${heading(reg ? (pick ? "Join Swastha." : roles[kind][0] + " registration") : admin ? "Administrator sign in" : "Welcome back.", reg ? (pick ? "Choose the account that fits your work or care." : "Access starts after an independent identity check. " + (kind === "patient" ? "You control who can read your notes." : "We review provider details before publishing your listing.")) : "Sign in with your registered email. Your account opens the right workspace automatically.")}<img src="care.webp" alt=""></aside><div class="card">${
+  work.innerHTML = `<div class="auth"><aside>${heading(reg ? (pick ? "Join Swastha." : roles[kind][0] + " registration") : admin ? "Administrator sign in" : "Welcome back.", reg ? (pick ? "Choose the account that fits your work or care." : "Access starts after an independent identity check. " + (kind === "patient" ? "Your assigned doctor can read your records during a confirmed appointment." : "We review provider details before publishing your listing.")) : "Sign in with your registered email. Your account opens the right workspace automatically.")}<img src="care.webp" alt=""></aside><div class="card">${
     pick
       ? `<h3>Choose your role</h3><div class="grid">${Object.entries(roles)
           .filter(
@@ -320,7 +323,7 @@ function auth(reg, kind, admin = false) {
           )}</div><p>Already invited? <a class="textbtn" href="#staff-join">Activate staff account ↗</a> Independent doctors can apply after approval.</p>`
       : `
 <form id="auth"><h3>${reg ? "Your details" : "Sign in"}</h3>
-${reg ? link("register", "← Change role", "textbtn") + input("name", ["patient", "doctor"].includes(kind) ? "Full name" : "Facility name", "text", 'maxlength="100" autocomplete="name"') : ""}
+${reg ? (mobilePatient ? "" : link("register", "← Change role", "textbtn")) + input("name", ["patient", "doctor"].includes(kind) ? "Full name" : "Facility name", "text", 'maxlength="100" autocomplete="name"') : ""}
 ${reg && kind !== "patient" ? input("registration", "Registration or licence number") + (kind === "doctor" ? input("specialty", "Specialty") : "") + input("city", "City") + input("address", "Public practice address") : ""}
 ${input("email", "Email", "email", 'autocomplete="username" maxlength="254"')}${pass(reg)}${admin ? input("code", "Authenticator code", "text", 'inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code"') : ""}
 ${reg ? "<small>Use at least 12 characters.</small>" + input("repeat", "Confirm password", "password", 'autocomplete="new-password"') + '<label><input type="checkbox" required> I agree to the <a target="_blank" class="textbtn" href="#terms">terms</a> and have read the <a target="_blank" class="textbtn" href="#privacy">privacy notice</a>.</label>' : ""}
@@ -2991,6 +2994,7 @@ async function render(keep = false) {
   actions = [];
   let [page, kind] = location.hash.slice(1).split("/");
   page = page || "home";
+  if (mobilePatient && page === "join") page = "home";
   if (me && ["home", "services", "join"].includes(page)) page = "dashboard";
   if (!me) {
     nearby = null;
